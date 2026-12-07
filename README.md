@@ -14,6 +14,8 @@ w bazie PostgreSQL/Supabase, prosi Claude o napisanie zapowiedzi wyłącznie na 
 | `build/` | Generator JSON-a i testy węzłów (`node build/test_nodes.js`) |
 
 ## Uruchomienie
+Szczegółowa instrukcja dla wersji lokalnej (Windows, PostgreSQL 17, n8n 1.x): [URUCHOMIENIE.md](URUCHOMIENIE.md).
+
 1. Utwórz projekt Supabase (albo zwykły Postgres) i wykonaj `sql/schema.sql`.
 2. Załóż darmowy token na football-data.org (plan Free obejmuje Premier League, 10 zapytań/min).  
    `pip install psycopg2-binary requests`, potem  
