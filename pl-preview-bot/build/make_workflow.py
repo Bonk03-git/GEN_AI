@@ -1,0 +1,110 @@
+import json, uuid, pathlib
+root = pathlib.Path(__file__).resolve().parent.parent
+N = root / "n8n" / "nodes"
+rd = lambda f: (N / f).read_text(encoding="utf-8")
+
+PG = {"postgres": {"id": "REPLACE_ME", "name": "Supabase Postgres"}}
+TG = {"telegramApi": {"id": "REPLACE_ME", "name": "Telegram Bot"}}
+ANTH = {"httpHeaderAuth": {"id": "REPLACE_ME", "name": "Anthropic API key (x-api-key)"}}
+
+nodes = []
+def add(name, type_, ver, params, pos, creds=None, **extra):
+    n = {"parameters": params, "id": str(uuid.uuid4()), "name": name, "type": type_,
+         "typeVersion": ver, "position": pos}
+    if creds: n["credentials"] = creds
+    n.update(extra); nodes.append(n)
+
+L = "Pętla po meczach"
+add("Co piątek 9:00", "n8n-nodes-base.scheduleTrigger", 1.2,
+    {"rule": {"interval": [{"field": "weeks", "triggerAtDay": [5], "triggerAtHour": 9}]}}, [0, 0])
+add("Start ręczny (demo)", "n8n-nodes-base.manualTrigger", 1, {}, [0, 180])
+add("Pobierz najbliższe mecze", "n8n-nodes-base.postgres", 2.5,
+    {"operation": "executeQuery", "query": rd("fixtures_query.sql"), "options": {}}, [240, 90], PG)
+add(L, "n8n-nodes-base.splitInBatches", 3, {"batchSize": 1, "options": {}}, [480, 90])
+add("Pobierz statystyki z bazy", "n8n-nodes-base.postgres", 2.5,
+    {"operation": "executeQuery", "query": rd("stats_query.sql"),
+     "options": {"queryReplacement": "={{ [ $json.home_team, $json.away_team ] }}"}},
+    [720, 0], PG, onError="continueErrorOutput")
+add("Zbuduj prompt", "n8n-nodes-base.code", 2, {"jsCode": rd("build_prompt.js")}, [960, 0],
+    onError="continueErrorOutput")
+add("Wywołaj Claude (AI)", "n8n-nodes-base.httpRequest", 4.2, {
+    "method": "POST", "url": "https://api.anthropic.com/v1/messages",
+    "authentication": "genericCredentialType", "genericAuthType": "httpHeaderAuth",
+    "sendHeaders": True,
+    "headerParameters": {"parameters": [
+        {"name": "anthropic-version", "value": "2023-06-01"},
+        {"name": "content-type", "value": "application/json"}]},
+    "sendBody": True, "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 900, messages: [{ role: 'user', content: $json.prompt }] }) }}",
+    "options": {"timeout": 30000}},
+    [1200, 0], ANTH, retryOnFail=True, maxTries=3, waitBetweenTries=3000, onError="continueErrorOutput")
+add("Waliduj odpowiedź AI", "n8n-nodes-base.code", 2, {"jsCode": rd("validate.js")}, [1440, 0])
+
+def cond(left, right, typ, op, single=False):
+    o = {"type": typ, "operation": op}
+    if single: o["singleValue"] = True
+    return {"options": {"caseSensitive": True, "leftValue": "", "typeValidation": "strict", "version": 2},
+            "conditions": [{"id": str(uuid.uuid4()), "leftValue": left, "rightValue": right, "operator": o}],
+            "combinator": "and"}
+add("Odpowiedź poprawna?", "n8n-nodes-base.if", 2.2,
+    {"conditions": cond("={{ $json.valid }}", "", "boolean", "true", True), "options": {}}, [1680, 0])
+add("Zapisz zapowiedź w bazie", "n8n-nodes-base.postgres", 2.5, {
+    "operation": "executeQuery",
+    "query": "INSERT INTO previews (fixture_id, preview, predicted_result, confidence, attempts, model)\nVALUES ($1, $2, $3, $4, $5, $6) RETURNING id;",
+    "options": {"queryReplacement": "={{ [ $json.fixture_id, $json.preview, $json.predicted_result, $json.confidence, $json.attempt + 1, 'claude-haiku-5-5' ] }}"}},
+    [1920, -90], PG)
+RES = {"H": "gospodarze", "D": "remis", "A": "goście"}
+add("Wyślij zapowiedź na Telegram", "n8n-nodes-base.telegram", 1.2, {
+    "chatId": "REPLACE_WITH_CHAT_ID",
+    "text": "={{ (() => { const v = $('Waliduj odpowiedź AI').first().json; const r = {H:'gospodarze', D:'remis', A:'goście'}; return '⚽ ' + v.facts.home_team + ' - ' + v.facts.away_team + ' (' + v.facts.date + ')\\n\\n' + v.preview + '\\n\\nTyp: ' + r[v.predicted_result] + ' (pewność: ' + v.confidence + ', prób AI: ' + (v.attempt + 1) + ')'; })() }}",
+    "additionalFields": {"appendAttribution": False}},
+    [2160, -90], TG)
+add("Ile prób zostało?", "n8n-nodes-base.if", 2.2,
+    {"conditions": cond("={{ $json.attempt }}", 2, "number", "lt"), "options": {}}, [1920, 120])
+add("Przygotuj alert", "n8n-nodes-base.code", 2, {"jsCode": rd("alert.js")}, [1920, 340])
+add("Alert na Telegram", "n8n-nodes-base.telegram", 1.2, {
+    "chatId": "REPLACE_WITH_CHAT_ID", "text": "={{ $json.text }}",
+    "additionalFields": {"appendAttribution": False}}, [2160, 340], TG)
+# globalna ścieżka błędu (po wskazaniu tego workflow jako Error Workflow w Settings)
+add("Błąd workflow (Error Trigger)", "n8n-nodes-base.errorTrigger", 1, {}, [0, 560])
+add("Alert globalny", "n8n-nodes-base.telegram", 1.2, {
+    "chatId": "REPLACE_WITH_CHAT_ID",
+    "text": "={{ '🚨 Workflow \"' + $json.workflow.name + '\" zakończył się błędem w węźle ' + ($json.execution.lastNodeExecuted || '?') + ': ' + $json.execution.error.message }}",
+    "additionalFields": {"appendAttribution": False}}, [240, 560], TG)
+add("Notatka", "n8n-nodes-base.stickyNote", 1, {
+    "content": "## Premier League Match Preview Bot\nBaza: PostgreSQL/Supabase (tabele matches (wyniki z API football-data.org), fixtures, previews).\nAI: Claude (HTTP Request, retry x3).\nKontrola: walidacja odpowiedzi AI względem danych z bazy, 2 ponowienia z informacją zwrotną, alert na Telegram.\nPrzed startem podmień credentials (REPLACE_ME) i chatId.",
+    "height": 200, "width": 480}, [-20, -260])
+
+def link(a, b, out=0, idx=0):
+    conns.setdefault(a, {"main": []})
+    m = conns[a]["main"]
+    while len(m) <= out: m.append([])
+    m[out].append({"node": b, "type": "main", "index": idx})
+conns = {}
+link("Co piątek 9:00", "Pobierz najbliższe mecze")
+link("Start ręczny (demo)", "Pobierz najbliższe mecze")
+link("Pobierz najbliższe mecze", L)
+link(L, "Pobierz statystyki z bazy", out=1)          # wyjście 1 = "loop"
+link("Pobierz statystyki z bazy", "Zbuduj prompt", out=0)
+link("Pobierz statystyki z bazy", "Przygotuj alert", out=1)
+link("Zbuduj prompt", "Wywołaj Claude (AI)", out=0)
+link("Zbuduj prompt", "Przygotuj alert", out=1)
+link("Wywołaj Claude (AI)", "Waliduj odpowiedź AI", out=0)
+link("Wywołaj Claude (AI)", "Przygotuj alert", out=1)
+link("Waliduj odpowiedź AI", "Odpowiedź poprawna?")
+link("Odpowiedź poprawna?", "Zapisz zapowiedź w bazie", out=0)
+link("Odpowiedź poprawna?", "Ile prób zostało?", out=1)
+link("Zapisz zapowiedź w bazie", "Wyślij zapowiedź na Telegram")
+link("Wyślij zapowiedź na Telegram", L)
+link("Ile prób zostało?", "Zbuduj prompt", out=0)    # ponowienie z feedbackiem
+link("Ile prób zostało?", "Przygotuj alert", out=1)  # wyczerpane próby
+link("Przygotuj alert", "Alert na Telegram")
+link("Alert na Telegram", L)
+link("Błąd workflow (Error Trigger)", "Alert globalny")
+
+wf = {"name": "Premier League Match Preview Bot", "nodes": nodes, "connections": conns,
+      "active": False, "settings": {"executionOrder": "v1"}, "pinData": {},
+      "meta": {"templateCredsSetupCompleted": False}}
+out = root / "n8n" / "premier_league_preview_bot.json"
+out.write_text(json.dumps(wf, ensure_ascii=False, indent=2), encoding="utf-8")
+print("zapisano", out, "węzłów:", len(nodes))

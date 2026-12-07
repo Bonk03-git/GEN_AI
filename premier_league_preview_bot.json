@@ -1,0 +1,579 @@
+{
+  "name": "Premier League Match Preview Bot",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                5
+              ],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "6586dd3e-800d-4827-86cc-0fe72c43bd1f",
+      "name": "Co piątek 9:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "2010b113-b163-4109-ba3d-2e7ce7b22a79",
+      "name": "Start ręczny (demo)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT f.id, f.match_date::text AS match_date, f.kickoff, f.home_team, f.away_team\nFROM fixtures f\nWHERE f.match_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 3\n  AND NOT EXISTS (SELECT 1 FROM previews p WHERE p.fixture_id = f.id)\nORDER BY f.match_date, f.kickoff;\n",
+        "options": {}
+      },
+      "id": "7159ad46-ef89-46e6-9d42-f28358f795d9",
+      "name": "Pobierz najbliższe mecze",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        240,
+        90
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "633babbb-ae7a-4511-bed1-193d77696a83",
+      "name": "Pętla po meczach",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        480,
+        90
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH t AS (\n  SELECT $1::text AS team UNION ALL SELECT $2::text\n), g AS (\n  SELECT t.team, m.home_team, m.away_team, m.fthg, m.ftag, m.ftr,\n         ROW_NUMBER() OVER (PARTITION BY t.team ORDER BY m.match_date DESC) AS rn\n  FROM t JOIN matches m ON m.home_team = t.team OR m.away_team = t.team\n), form AS (\n  SELECT team,\n    COUNT(*)::int AS played,\n    SUM(CASE WHEN (home_team = team AND ftr = 'H') OR (away_team = team AND ftr = 'A') THEN 1 ELSE 0 END)::int AS wins,\n    SUM(CASE WHEN ftr = 'D' THEN 1 ELSE 0 END)::int AS draws,\n    SUM(CASE WHEN (home_team = team AND ftr = 'A') OR (away_team = team AND ftr = 'H') THEN 1 ELSE 0 END)::int AS losses,\n    SUM(CASE WHEN home_team = team THEN fthg ELSE ftag END)::int AS goals_for,\n    SUM(CASE WHEN home_team = team THEN ftag ELSE fthg END)::int AS goals_against\n  FROM g WHERE rn <= 5 GROUP BY team\n), h2h AS (\n  SELECT COUNT(*)::int AS n,\n    COALESCE(SUM(CASE WHEN (home_team = $1::text AND ftr = 'H') OR (away_team = $1::text AND ftr = 'A') THEN 1 ELSE 0 END), 0)::int AS home_team_wins,\n    COALESCE(SUM(CASE WHEN ftr = 'D' THEN 1 ELSE 0 END), 0)::int AS draws,\n    COALESCE(SUM(CASE WHEN (home_team = $2::text AND ftr = 'H') OR (away_team = $2::text AND ftr = 'A') THEN 1 ELSE 0 END), 0)::int AS away_team_wins\n  FROM (\n    SELECT * FROM matches\n    WHERE (home_team = $1::text AND away_team = $2::text) OR (home_team = $2::text AND away_team = $1::text)\n    ORDER BY match_date DESC LIMIT 10\n  ) x\n)\nSELECT (SELECT json_agg(form) FROM form) AS form,\n       (SELECT row_to_json(h2h) FROM h2h) AS h2h;\n",
+        "options": {
+          "queryReplacement": "={{ [ $json.home_team, $json.away_team ] }}"
+        }
+      },
+      "id": "b49c0ca3-4aa6-4f44-8f26-70e0f24488ac",
+      "name": "Pobierz statystyki z bazy",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        720,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Supabase Postgres"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Węzeł: \"Zbuduj prompt\". Obsługuje pierwsze wywołanie (dane z Postgresa) i ponowienie (dane z walidatora).\nconst DEMO_BREAK = false; // true = na filmie wymuś błąd AI w 1. próbie, żeby pokazać ścieżkę ponowienia\n\nconst fx = $('Pętla po meczach').first().json;\nconst input = $input.first().json;\n\n// --- ponowienie po nieudanej walidacji ---\nif (input.facts && input.base_prompt) {\n  const feedback = 'POPRZEDNIA ODPOWIEDŹ ODRZUCONA. Błędy: ' + input.errors.join('; ') +\n    '. Popraw je, trzymaj się wyłącznie danych i zwróć sam JSON.';\n  return [{ json: { ...input, attempt: input.attempt + 1, prompt: input.base_prompt + '\\n\\n' + feedback } }];\n}\n\n// --- pierwsze wywołanie ---\nconst byTeam = Object.fromEntries((input.form || []).map(f => [f.team, f]));\nconst h = byTeam[fx.home_team];\nconst a = byTeam[fx.away_team];\nif (!h || !a) {\n  throw new Error(`Brak danych historycznych w bazie dla: ${!h ? fx.home_team : fx.away_team}`);\n}\nconst h2h = input.h2h || { n: 0, home_team_wins: 0, draws: 0, away_team_wins: 0 };\nconst facts = { home_team: fx.home_team, away_team: fx.away_team, date: fx.match_date, home: h, away: a, h2h };\n\nconst fmt = (t) => `${t.wins}W-${t.draws}R-${t.losses}P, bramki ${t.goals_for}:${t.goals_against}`;\nlet prompt = `Jesteś analitykiem Premier League. Napisz po polsku zapowiedź meczu (400-800 znaków),\nwykorzystując WYŁĄCZNIE dane poniżej. Nie wymyślaj kontuzji, składów, trenerów, transferów ani wyników spoza danych.\n\nMECZ: ${fx.home_team} (dom) vs ${fx.away_team} (wyjazd), data ${fx.match_date}\nFORMA GOSPODARZY (ostatnie ${h.played} meczów): ${fmt(h)}\nFORMA GOŚCI (ostatnie ${a.played} meczów): ${fmt(a)}\nBEZPOŚREDNIE SPOTKANIA (ostatnie ${h2h.n}): ${fx.home_team} wygrał ${h2h.home_team_wins}, remisów ${h2h.draws}, ${fx.away_team} wygrał ${h2h.away_team_wins}\n\nZwróć WYŁĄCZNIE obiekt JSON bez komentarza i bez markdown:\n{\"preview\": \"tekst zapowiedzi\", \"predicted_result\": \"H\" lub \"D\" lub \"A\", \"confidence\": \"low\" | \"medium\" | \"high\",\n \"echo\": {\"home_wins_last5\": liczba, \"away_wins_last5\": liczba, \"h2h_matches\": liczba}}\nPole \"echo\" ma powtórzyć liczby z danych (służy do automatycznej kontroli).`;\n\nif (DEMO_BREAK) prompt += '\\nUWAGA TESTOWA: w polu echo.home_wins_last5 podaj wartość o 1 większą niż w danych.';\n\nreturn [{ json: { fixture_id: fx.id, facts, base_prompt: prompt.replace(/\\nUWAGA TESTOWA:.*$/s, ''), prompt, attempt: 0 } }];\n"
+      },
+      "id": "b837781a-ecef-4c43-aeb6-11ea660f2372",
+      "name": "Zbuduj prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 900, messages: [{ role: 'user', content: $json.prompt }] }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "082ad3f2-1228-4cfc-9d5d-3a6be34af381",
+      "name": "Wywołaj Claude (AI)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Anthropic API key (x-api-key)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Węzeł: \"Waliduj odpowiedź AI\" – nie ufamy modelowi, sprawdzamy odpowiedź z danymi z bazy.\nconst ctx = $('Zbuduj prompt').first().json;\nconst resp = $input.first().json;\nconst errors = [];\nlet out = null;\n\ntry {\n  let txt = (resp.content && resp.content[0] && resp.content[0].text) || '';\n  txt = txt.replace(/```json|```/g, '').trim();\n  out = JSON.parse(txt);\n} catch (e) {\n  errors.push('odpowiedź nie jest poprawnym JSON-em');\n}\n\nif (out) {\n  const f = ctx.facts;\n  if (typeof out.preview !== 'string') errors.push('brak pola preview');\n  else {\n    if (out.preview.length < 200 || out.preview.length > 1200) errors.push(`długość zapowiedzi poza zakresem (${out.preview.length} zn.)`);\n    if (!out.preview.includes(f.home_team)) errors.push(`w tekście brak nazwy ${f.home_team}`);\n    if (!out.preview.includes(f.away_team)) errors.push(`w tekście brak nazwy ${f.away_team}`);\n    if (/kontuzj|zawieszon|transfer|trener|szkoleniowiec|skład/i.test(out.preview))\n      errors.push('tekst zawiera informacje spoza bazy (kontuzje/skład/trener/transfery)');\n  }\n  if (!['H', 'D', 'A'].includes(out.predicted_result)) errors.push('predicted_result musi być H, D albo A');\n  if (!['low', 'medium', 'high'].includes(out.confidence)) out.confidence = 'low';\n  const e = out.echo || {};\n  if (e.home_wins_last5 !== f.home.wins) errors.push(`echo.home_wins_last5=${e.home_wins_last5}, w bazie ${f.home.wins}`);\n  if (e.away_wins_last5 !== f.away.wins) errors.push(`echo.away_wins_last5=${e.away_wins_last5}, w bazie ${f.away.wins}`);\n  if (e.h2h_matches !== f.h2h.n) errors.push(`echo.h2h_matches=${e.h2h_matches}, w bazie ${f.h2h.n}`);\n}\n\nreturn [{\n  json: {\n    ...ctx,\n    valid: errors.length === 0,\n    errors,\n    preview: out && out.preview,\n    predicted_result: out && out.predicted_result,\n    confidence: out && out.confidence,\n  },\n}];\n"
+      },
+      "id": "bb0dc491-c883-449d-99fc-8d5e540be69e",
+      "name": "Waliduj odpowiedź AI",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "28b4c03f-12bb-4ba5-a607-0af6a3241622",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a75a6737-f677-4e27-888b-2300bc120544",
+      "name": "Odpowiedź poprawna?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO previews (fixture_id, preview, predicted_result, confidence, attempts, model)\nVALUES ($1, $2, $3, $4, $5, $6) RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.fixture_id, $json.preview, $json.predicted_result, $json.confidence, $json.attempt + 1, 'claude-haiku-5-5' ] }}"
+        }
+      },
+      "id": "1ddde7ec-4720-4498-af43-5893b8610a68",
+      "name": "Zapisz zapowiedź w bazie",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1920,
+        -90
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "REPLACE_WITH_CHAT_ID",
+        "text": "={{ (() => { const v = $('Waliduj odpowiedź AI').first().json; const r = {H:'gospodarze', D:'remis', A:'goście'}; return '⚽ ' + v.facts.home_team + ' - ' + v.facts.away_team + ' (' + v.facts.date + ')\\n\\n' + v.preview + '\\n\\nTyp: ' + r[v.predicted_result] + ' (pewność: ' + v.confidence + ', prób AI: ' + (v.attempt + 1) + ')'; })() }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "de7fda60-7e78-4959-8682-fb83a6d5ca3f",
+      "name": "Wyślij zapowiedź na Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2160,
+        -90
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_ME",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8a6e6aee-afab-457d-af99-a9f9f3c502b3",
+              "leftValue": "={{ $json.attempt }}",
+              "rightValue": 2,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9f7c9036-0f46-4d46-9f29-466633199ab1",
+      "name": "Ile prób zostało?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1920,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Węzeł: \"Przygotuj alert\" – wspólny dla wszystkich ścieżek błędu.\nconst j = $input.first().json;\nlet match = '';\ntry { const fx = $('Pętla po meczach').first().json; match = `${fx.home_team} - ${fx.away_team}`; } catch (e) {}\n\nlet reason;\nif (j.valid === false) reason = `AI nie przeszło walidacji po ${j.attempt + 1} próbach: ${j.errors.join('; ')}`;\nelse if (j.error) reason = typeof j.error === 'string' ? j.error : (j.error.message || JSON.stringify(j.error));\nelse reason = 'nieznany błąd';\n\nreturn [{ json: { text: `⚠️ Premier League Bot – nie udało się wygenerować zapowiedzi${match ? ' dla ' + match : ''}.\\nPowód: ${reason}` } }];\n"
+      },
+      "id": "59aa98e7-284a-4c1a-94d9-0d3aae24d14d",
+      "name": "Przygotuj alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "REPLACE_WITH_CHAT_ID",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "1574e2ed-f8e7-4daf-a2dd-adf7fbbb266c",
+      "name": "Alert na Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2160,
+        340
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_ME",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "52c01b42-f16d-434f-ba01-fca3b2cbcb1b",
+      "name": "Błąd workflow (Error Trigger)",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "REPLACE_WITH_CHAT_ID",
+        "text": "={{ '🚨 Workflow \"' + $json.workflow.name + '\" zakończył się błędem w węźle ' + ($json.execution.lastNodeExecuted || '?') + ': ' + $json.execution.error.message }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "0468ecc0-2082-4d83-ac36-d8335f8f838c",
+      "name": "Alert globalny",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        560
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_ME",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Premier League Match Preview Bot\nBaza: PostgreSQL/Supabase (tabele matches (wyniki z API football-data.org), fixtures, previews).\nAI: Claude (HTTP Request, retry x3).\nKontrola: walidacja odpowiedzi AI względem danych z bazy, 2 ponowienia z informacją zwrotną, alert na Telegram.\nPrzed startem podmień credentials (REPLACE_ME) i chatId.",
+        "height": 200,
+        "width": 480
+      },
+      "id": "2c203a61-03be-4129-8bb7-79a759ccc192",
+      "name": "Notatka",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -20,
+        -260
+      ]
+    }
+  ],
+  "connections": {
+    "Co piątek 9:00": {
+      "main": [
+        [
+          {
+            "node": "Pobierz najbliższe mecze",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start ręczny (demo)": {
+      "main": [
+        [
+          {
+            "node": "Pobierz najbliższe mecze",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pobierz najbliższe mecze": {
+      "main": [
+        [
+          {
+            "node": "Pętla po meczach",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pętla po meczach": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Pobierz statystyki z bazy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pobierz statystyki z bazy": {
+      "main": [
+        [
+          {
+            "node": "Zbuduj prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Przygotuj alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zbuduj prompt": {
+      "main": [
+        [
+          {
+            "node": "Wywołaj Claude (AI)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Przygotuj alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wywołaj Claude (AI)": {
+      "main": [
+        [
+          {
+            "node": "Waliduj odpowiedź AI",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Przygotuj alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Waliduj odpowiedź AI": {
+      "main": [
+        [
+          {
+            "node": "Odpowiedź poprawna?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Odpowiedź poprawna?": {
+      "main": [
+        [
+          {
+            "node": "Zapisz zapowiedź w bazie",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ile prób zostało?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zapisz zapowiedź w bazie": {
+      "main": [
+        [
+          {
+            "node": "Wyślij zapowiedź na Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wyślij zapowiedź na Telegram": {
+      "main": [
+        [
+          {
+            "node": "Pętla po meczach",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ile prób zostało?": {
+      "main": [
+        [
+          {
+            "node": "Zbuduj prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Przygotuj alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Przygotuj alert": {
+      "main": [
+        [
+          {
+            "node": "Alert na Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert na Telegram": {
+      "main": [
+        [
+          {
+            "node": "Pętla po meczach",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Błąd workflow (Error Trigger)": {
+      "main": [
+        [
+          {
+            "node": "Alert globalny",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
