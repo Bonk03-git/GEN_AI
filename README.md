@@ -5,29 +5,53 @@ w bazie PostgreSQL/Supabase, prosi Claude o napisanie zapowiedzi wyłącznie na 
 **sprawdza odpowiedź AI z danymi z bazy** i wysyła wynik na Telegram.
 
 ## Zawartość repo
+Ścieżki w tym pliku są podane względem katalogu głównego repo. Komendy uruchamiamy z katalogu `pl-preview-bot/`.
+
 | Plik | Opis |
 |---|---|
-| `n8n/premier_league_preview_bot.json` | Eksport workflow n8n (17 węzłów) – importuj przez *Import from file* |
-| `n8n/nodes/*` | Kod węzłów (SQL i JS) w osobnych plikach, żeby dało się je czytać i testować |
-| `sql/schema.sql` | Schemat bazy: `matches`, `fixtures`, `previews` |
-| `scripts/import_data.py` | Import wyników i terminarza z API football-data.org do bazy |
-| `build/` | Generator JSON-a i testy węzłów (`node build/test_nodes.js`) |
+| `pl-preview-bot/n8n/premier_league_preview_bot.json` | Eksport workflow n8n (17 węzłów) – importuj przez *Import from file* |
+| `pl-preview-bot/n8n/nodes/` | Kod węzłów (SQL i JS) w osobnych plikach, żeby dało się je czytać i testować |
+| `pl-preview-bot/sql/schema.sql` | Schemat bazy (tabele matches, fixtures, previews) z migracją istniejącej bazy |
+| `pl-preview-bot/scripts/import_data.py` | Import wyników i terminarza z API football-data.org do bazy |
+| `pl-preview-bot/build/make_workflow.py` | Generator JSON-a workflow z plików w n8n/nodes/ (wynik deterministyczny) |
+| `pl-preview-bot/tests/js/` | Testy węzłów Code (node --test) |
+| `pl-preview-bot/tests/py/` | Testy pytest: import danych, zapytania SQL na bazie testowej, migracja, spójność eksportu |
+| `pl-preview-bot/run_tests.py` | Uruchamia wszystkie testy (JS i Python) |
+| `pl-preview-bot/requirements-dev.txt` | Zależności do testów (pytest, psycopg2-binary, requests) |
+
+### Historia zapowiedzi w `previews`
+Tabela `previews` przechowuje też `match_date`, `home_team` i `away_team`, a klucz `fixture_id` ma `ON DELETE SET NULL`.
+Import usuwa rozegrane mecze z `fixtures`, ale zapowiedzi zostają (z `fixture_id` = NULL i danymi meczu).
+Istniejącą bazę aktualizuje się jednorazowo – patrz [URUCHOMIENIE.md](URUCHOMIENIE.md), sekcja „Migracja istniejącej bazy pl_preview”.
 
 ## Uruchomienie
 Szczegółowa instrukcja dla wersji lokalnej (Windows, PostgreSQL 17, n8n 1.x): [URUCHOMIENIE.md](URUCHOMIENIE.md).
 
-1. Utwórz projekt Supabase (albo zwykły Postgres) i wykonaj `sql/schema.sql`.
+1. Utwórz projekt Supabase (albo zwykły Postgres) i wykonaj `pl-preview-bot/sql/schema.sql`.
 2. Załóż darmowy token na football-data.org (plan Free obejmuje Premier League, 10 zapytań/min).  
-   `pip install psycopg2-binary requests`, potem  
+   `pip install psycopg2-binary requests`, potem z katalogu `pl-preview-bot/`:  
    `FOOTBALL_DATA_TOKEN="..." DATABASE_URL="postgresql://..." python scripts/import_data.py`  
    Skrypt pobiera bieżący sezon i 4 poprzednie (`--seasons N`); sezony niedostępne w Twoim planie pomija. Uruchamiaj go cyklicznie (np. cron albo GitHub Actions co tydzień przed piątkiem), żeby baza i terminarz były aktualne.
-3. W n8n: *Import from file* → `n8n/premier_league_preview_bot.json`.
+3. W n8n: *Import from file* → `pl-preview-bot/n8n/premier_league_preview_bot.json`.
 4. Podmień credentials (węzły z `REPLACE_ME`): Postgres, nagłówek `x-api-key` dla Anthropic
    (Header Auth: Name `x-api-key`, Value = klucz), Telegram Bot; wpisz `chatId` w trzech węzłach Telegram.
 5. W *Settings → Error workflow* wskaż ten sam workflow (aktywuje ścieżkę „Błąd workflow”).
 6. Kliknij *Execute workflow* przy „Start ręczny (demo)”.
 
 Uwaga: `fixtures` zawiera tylko mecze z 3 najbliższych dni. Jeśli w terminarzu nic nie ma, workflow kończy się bez zapowiedzi.
+
+## Testy
+Wymagania: Node.js 22, Python 3.11+, uruchomiony PostgreSQL 17. Testy SQL korzystają z osobnej bazy `pl_preview_test`
+(dane połączenia z `pl-preview-bot/.env`). Rola z `.env` musi mieć prawo `CREATE DATABASE` albo baza `pl_preview_test`
+musi być wcześniej utworzona. Testy nigdy nie działają na bazie `pl_preview`.
+
+Git Bash, z katalogu `pl-preview-bot/`:
+```bash
+pip install -r requirements-dev.txt
+python run_tests.py
+```
+Skrypt uruchamia testy JS i Python, wypisuje podsumowanie i zwraca kod 0 tylko wtedy, gdy wszystko przeszło.
+Szczegóły: [URUCHOMIENIE.md](URUCHOMIENIE.md), sekcja „Testy”.
 
 ## Scenariusz (kroki)
 1. Wyzwalacz: harmonogram (piątek 9:00) lub ręczny start

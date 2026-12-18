@@ -27,7 +27,11 @@ CREATE TABLE IF NOT EXISTS fixtures (
 -- wygenerowane zapowiedzi (wynik działania systemu)
 CREATE TABLE IF NOT EXISTS previews (
     id               SERIAL PRIMARY KEY,
-    fixture_id       INT REFERENCES fixtures(id) ON DELETE CASCADE,
+    -- SET NULL: kasowanie przeszłych fixtures (import_data.py) nie usuwa historii zapowiedzi
+    fixture_id       INT REFERENCES fixtures(id) ON DELETE SET NULL,
+    match_date       DATE,
+    home_team        TEXT,
+    away_team        TEXT,
     preview          TEXT NOT NULL,
     predicted_result CHAR(1) CHECK (predicted_result IN ('H','D','A')),
     confidence       TEXT,
@@ -35,3 +39,33 @@ CREATE TABLE IF NOT EXISTS previews (
     model            TEXT,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Migracja istniejących baz (idempotentna): dane meczu w previews + FK ON DELETE SET NULL
+ALTER TABLE previews ADD COLUMN IF NOT EXISTS match_date DATE;
+ALTER TABLE previews ADD COLUMN IF NOT EXISTS home_team  TEXT;
+ALTER TABLE previews ADD COLUMN IF NOT EXISTS away_team  TEXT;
+
+DO $$
+DECLARE c record;
+BEGIN
+    -- usuń stare FK previews -> fixtures z inną regułą niż SET NULL (np. CASCADE)
+    FOR c IN SELECT conname FROM pg_constraint
+             WHERE conrelid = 'previews'::regclass AND contype = 'f'
+               AND confrelid = 'fixtures'::regclass AND confdeltype <> 'n'
+    LOOP
+        EXECUTE format('ALTER TABLE previews DROP CONSTRAINT %I', c.conname);
+    END LOOP;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conrelid = 'previews'::regclass AND contype = 'f'
+                     AND confrelid = 'fixtures'::regclass) THEN
+        ALTER TABLE previews ADD CONSTRAINT previews_fixture_id_fkey
+            FOREIGN KEY (fixture_id) REFERENCES fixtures(id) ON DELETE SET NULL;
+    END IF;
+END $$;
+
+-- uzupełnij dane meczu dla istniejących zapowiedzi
+UPDATE previews p
+SET match_date = f.match_date, home_team = f.home_team, away_team = f.away_team
+FROM fixtures f
+WHERE p.fixture_id = f.id
+  AND (p.match_date IS NULL OR p.home_team IS NULL OR p.away_team IS NULL);

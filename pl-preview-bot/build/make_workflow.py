@@ -2,14 +2,26 @@ import json, uuid, pathlib
 root = pathlib.Path(__file__).resolve().parent.parent
 N = root / "n8n" / "nodes"
 rd = lambda f: (N / f).read_text(encoding="utf-8")
+OUT = root / "n8n" / "premier_league_preview_bot.json"
+
+# Węzeł -> plik źródłowy w n8n/nodes/ (jsCode dla Code, query dla Postgres). Używane też w testach.
+NODE_FILES = {
+    "Pobierz najbliższe mecze": "fixtures_query.sql",
+    "Pobierz statystyki z bazy": "stats_query.sql",
+    "Zbuduj prompt": "build_prompt.js",
+    "Waliduj odpowiedź AI": "validate.js",
+    "Przygotuj alert": "alert.js",
+}
 
 PG = {"postgres": {"id": "REPLACE_ME", "name": "Supabase Postgres"}}
 TG = {"telegramApi": {"id": "REPLACE_ME", "name": "Telegram Bot"}}
 ANTH = {"httpHeaderAuth": {"id": "REPLACE_ME", "name": "Anthropic API key (x-api-key)"}}
 
+# Stałe ID (uuid5 z nazwy) -> deterministyczny eksport przy każdym uruchomieniu.
+NS = uuid.uuid5(uuid.NAMESPACE_URL, "pl-preview-bot/n8n")
 nodes = []
 def add(name, type_, ver, params, pos, creds=None, **extra):
-    n = {"parameters": params, "id": str(uuid.uuid4()), "name": name, "type": type_,
+    n = {"parameters": params, "id": str(uuid.uuid5(NS, name)), "name": name, "type": type_,
          "typeVersion": ver, "position": pos}
     if creds: n["credentials"] = creds
     n.update(extra); nodes.append(n)
@@ -19,13 +31,13 @@ add("Co piątek 9:00", "n8n-nodes-base.scheduleTrigger", 1.2,
     {"rule": {"interval": [{"field": "weeks", "triggerAtDay": [5], "triggerAtHour": 9}]}}, [0, 0])
 add("Start ręczny (demo)", "n8n-nodes-base.manualTrigger", 1, {}, [0, 180])
 add("Pobierz najbliższe mecze", "n8n-nodes-base.postgres", 2.5,
-    {"operation": "executeQuery", "query": rd("fixtures_query.sql"), "options": {}}, [240, 90], PG)
+    {"operation": "executeQuery", "query": rd(NODE_FILES["Pobierz najbliższe mecze"]), "options": {}}, [240, 90], PG)
 add(L, "n8n-nodes-base.splitInBatches", 3, {"batchSize": 1, "options": {}}, [480, 90])
 add("Pobierz statystyki z bazy", "n8n-nodes-base.postgres", 2.5,
-    {"operation": "executeQuery", "query": rd("stats_query.sql"),
+    {"operation": "executeQuery", "query": rd(NODE_FILES["Pobierz statystyki z bazy"]),
      "options": {"queryReplacement": "={{ [ $json.home_team, $json.away_team ] }}"}},
     [720, 0], PG, onError="continueErrorOutput")
-add("Zbuduj prompt", "n8n-nodes-base.code", 2, {"jsCode": rd("build_prompt.js")}, [960, 0],
+add("Zbuduj prompt", "n8n-nodes-base.code", 2, {"jsCode": rd(NODE_FILES["Zbuduj prompt"])}, [960, 0],
     onError="continueErrorOutput")
 add("Wywołaj Claude (AI)", "n8n-nodes-base.httpRequest", 4.2, {
     "method": "POST", "url": "https://api.anthropic.com/v1/messages",
@@ -38,20 +50,20 @@ add("Wywołaj Claude (AI)", "n8n-nodes-base.httpRequest", 4.2, {
     "jsonBody": "={{ JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 900, messages: [{ role: 'user', content: $json.prompt }] }) }}",
     "options": {"timeout": 30000}},
     [1200, 0], ANTH, retryOnFail=True, maxTries=3, waitBetweenTries=3000, onError="continueErrorOutput")
-add("Waliduj odpowiedź AI", "n8n-nodes-base.code", 2, {"jsCode": rd("validate.js")}, [1440, 0])
+add("Waliduj odpowiedź AI", "n8n-nodes-base.code", 2, {"jsCode": rd(NODE_FILES["Waliduj odpowiedź AI"])}, [1440, 0])
 
-def cond(left, right, typ, op, single=False):
+def cond(left, right, typ, op, single=False, key=""):
     o = {"type": typ, "operation": op}
     if single: o["singleValue"] = True
     return {"options": {"caseSensitive": True, "leftValue": "", "typeValidation": "strict", "version": 2},
-            "conditions": [{"id": str(uuid.uuid4()), "leftValue": left, "rightValue": right, "operator": o}],
+            "conditions": [{"id": str(uuid.uuid5(NS, "cond:" + key)), "leftValue": left, "rightValue": right, "operator": o}],
             "combinator": "and"}
 add("Odpowiedź poprawna?", "n8n-nodes-base.if", 2.2,
-    {"conditions": cond("={{ $json.valid }}", "", "boolean", "true", True), "options": {}}, [1680, 0])
+    {"conditions": cond("={{ $json.valid }}", "", "boolean", "true", True, key="Odpowiedź poprawna?"), "options": {}}, [1680, 0])
 add("Zapisz zapowiedź w bazie", "n8n-nodes-base.postgres", 2.5, {
     "operation": "executeQuery",
-    "query": "INSERT INTO previews (fixture_id, preview, predicted_result, confidence, attempts, model)\nVALUES ($1, $2, $3, $4, $5, $6) RETURNING id;",
-    "options": {"queryReplacement": "={{ [ $json.fixture_id, $json.preview, $json.predicted_result, $json.confidence, $json.attempt + 1, 'claude-haiku-5-5' ] }}"}},
+    "query": "INSERT INTO previews (fixture_id, preview, predicted_result, confidence, attempts, model, match_date, home_team, away_team)\nVALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, $9) RETURNING id;",
+    "options": {"queryReplacement": "={{ [ $json.fixture_id, $json.preview, $json.predicted_result, $json.confidence, $json.attempt + 1, 'claude-haiku-5-5', $json.facts.date, $json.facts.home_team, $json.facts.away_team ] }}"}},
     [1920, -90], PG)
 RES = {"H": "gospodarze", "D": "remis", "A": "goście"}
 add("Wyślij zapowiedź na Telegram", "n8n-nodes-base.telegram", 1.2, {
@@ -60,8 +72,8 @@ add("Wyślij zapowiedź na Telegram", "n8n-nodes-base.telegram", 1.2, {
     "additionalFields": {"appendAttribution": False}},
     [2160, -90], TG)
 add("Ile prób zostało?", "n8n-nodes-base.if", 2.2,
-    {"conditions": cond("={{ $json.attempt }}", 2, "number", "lt"), "options": {}}, [1920, 120])
-add("Przygotuj alert", "n8n-nodes-base.code", 2, {"jsCode": rd("alert.js")}, [1920, 340])
+    {"conditions": cond("={{ $json.attempt }}", 2, "number", "lt", key="Ile prób zostało?"), "options": {}}, [1920, 120])
+add("Przygotuj alert", "n8n-nodes-base.code", 2, {"jsCode": rd(NODE_FILES["Przygotuj alert"])}, [1920, 340])
 add("Alert na Telegram", "n8n-nodes-base.telegram", 1.2, {
     "chatId": "REPLACE_WITH_CHAT_ID", "text": "={{ $json.text }}",
     "additionalFields": {"appendAttribution": False}}, [2160, 340], TG)
@@ -105,6 +117,15 @@ link("Błąd workflow (Error Trigger)", "Alert globalny")
 wf = {"name": "Premier League Match Preview Bot", "nodes": nodes, "connections": conns,
       "active": False, "settings": {"executionOrder": "v1"}, "pinData": {},
       "meta": {"templateCredsSetupCompleted": False}}
-out = root / "n8n" / "premier_league_preview_bot.json"
-out.write_text(json.dumps(wf, ensure_ascii=False, indent=2), encoding="utf-8")
-print("zapisano", out, "węzłów:", len(nodes))
+
+
+def main(out_path=OUT):
+    """Zapisuje workflow do out_path (domyślnie n8n/premier_league_preview_bot.json)."""
+    out = pathlib.Path(out_path)
+    out.write_text(json.dumps(wf, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("zapisano", out, "węzłów:", len(nodes))
+    return out
+
+
+if __name__ == "__main__":
+    main()
