@@ -102,6 +102,8 @@ Szczegóły: [URUCHOMIENIE.md](URUCHOMIENIE.md), sekcja „Testy”.
   w `previews.attempts` = 2). Po filmie przywróć `false`.
 - **Alert po błędzie API:** w credentials Groq wpisz zły klucz. Po 3 próbach zobaczysz alert na Telegramie.
 
-## Nie testowane na żywo
-Kod SQL i węzły Code przetestowałem lokalnie na Postgresie z danymi syntetycznymi. Import z API football-data.org (przetestowany na atrapie odpowiedzi zgodnej z dokumentacją v4),
-węzły Telegram i wywołanie API Groq trzeba sprawdzić u siebie przy pierwszym uruchomieniu.
+## Co zostało sprawdzone
+- **Na żywo (grudzień 2026):** import z football-data.org (4 sezony, 1280 meczów), zapowiedzi przez API Groq,
+  zapis do `previews` i wysyłka na Telegram, przy ręcznym uruchomieniu workflow.
+- **Testami automatycznymi:** zapytania SQL, węzły Code, skrypt importu i spójność eksportu workflow (`python run_tests.py`).
+- **Jeszcze nie na żywo:** automatyczny start w piątek o 9:00 oraz alerty o błędach (ponowienia po walidacji, błąd API, Error workflow).
