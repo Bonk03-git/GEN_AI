@@ -110,17 +110,28 @@
     },
     {
       "parameters": {
+        "amount": 20,
+        "unit": "seconds"
+      },
+      "id": "d3748397-b442-50eb-9185-2bd9ac2dc5c2",
+      "name": "Odczekaj (limit Groq)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1080,
+        180
+      ],
+      "webhookId": "bb4cfae3-8769-501b-9d69-8550bf24b87e"
+    },
+    {
+      "parameters": {
         "method": "POST",
-        "url": "https://api.anthropic.com/v1/messages",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
-            {
-              "name": "anthropic-version",
-              "value": "2023-06-01"
-            },
             {
               "name": "content-type",
               "value": "application/json"
@@ -129,13 +140,13 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 900, messages: [{ role: 'user', content: $json.prompt }] }) }}",
+        "jsonBody": "={{ JSON.stringify({ model: 'openai/gpt-oss-120b', max_completion_tokens: 2000, reasoning_effort: 'low', response_format: { type: 'json_object' }, messages: [{ role: 'user', content: $json.prompt }] }) }}",
         "options": {
           "timeout": 30000
         }
       },
-      "id": "78bd6e69-6b97-522d-998c-3982975c3a8c",
-      "name": "Wywołaj Claude (AI)",
+      "id": "e12bf241-b8d8-51fe-85dd-57615aaf3062",
+      "name": "Wywołaj AI (Groq)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -145,17 +156,17 @@
       "credentials": {
         "httpHeaderAuth": {
           "id": "REPLACE_ME",
-          "name": "Anthropic API key (x-api-key)"
+          "name": "Groq API key (Authorization)"
         }
       },
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 3000,
+      "waitBetweenTries": 5000,
       "onError": "continueErrorOutput"
     },
     {
       "parameters": {
-        "jsCode": "// Węzeł: \"Waliduj odpowiedź AI\" – nie ufamy modelowi, sprawdzamy odpowiedź z danymi z bazy.\nconst ctx = $('Zbuduj prompt').first().json;\nconst resp = $input.first().json;\nconst errors = [];\nlet out = null;\n\ntry {\n  let txt = (resp.content && resp.content[0] && resp.content[0].text) || '';\n  txt = txt.replace(/```json|```/g, '').trim();\n  out = JSON.parse(txt);\n} catch (e) {\n  errors.push('odpowiedź nie jest poprawnym JSON-em');\n}\n\nif (out) {\n  const f = ctx.facts;\n  if (typeof out.preview !== 'string') errors.push('brak pola preview');\n  else {\n    if (out.preview.length < 200 || out.preview.length > 1200) errors.push(`długość zapowiedzi poza zakresem (${out.preview.length} zn.)`);\n    if (!out.preview.includes(f.home_team)) errors.push(`w tekście brak nazwy ${f.home_team}`);\n    if (!out.preview.includes(f.away_team)) errors.push(`w tekście brak nazwy ${f.away_team}`);\n    // Zakazane tematy: całe wyrazy (rdzeń + odmiana). Granice wyrazu przez \\p{L} (flaga u),\n    // bo \\b nie działa z polskimi literami. Nie łapie np. \"składa się\", \"rozkład\", \"przetrenowany\".\n    const FORBIDDEN = [\n      'kontuzj\\\\p{L}*',                          // kontuzja, kontuzji, kontuzjowany...\n      'zawieszon\\\\p{L}*',                        // zawieszony, zawieszona...\n      'transfer\\\\p{L}*',                         // transfer, transferu, transferowy...\n      'trener\\\\p{L}*',                           // trener, trenera, trenerem...\n      'szkoleniow(?:iec|ca|cem|cu|cy|ców)',     // szkoleniowiec, szkoleniowca...\n      'skład(?:zie|u|em|y|ów|ach|ami|om)?',     // skład, składzie, składu... (nie \"składa\")\n    ];\n    const forbiddenRe = new RegExp(`(?<!\\\\p{L})(?:${FORBIDDEN.join('|')})(?!\\\\p{L})`, 'iu');\n    if (forbiddenRe.test(out.preview))\n      errors.push('tekst zawiera informacje spoza bazy (kontuzje/skład/trener/transfery)');\n  }\n  if (!['H', 'D', 'A'].includes(out.predicted_result)) errors.push('predicted_result musi być H, D albo A');\n  if (!['low', 'medium', 'high'].includes(out.confidence)) out.confidence = 'low';\n  const e = out.echo || {};\n  if (e.home_wins_last5 !== f.home.wins) errors.push(`echo.home_wins_last5=${e.home_wins_last5}, w bazie ${f.home.wins}`);\n  if (e.away_wins_last5 !== f.away.wins) errors.push(`echo.away_wins_last5=${e.away_wins_last5}, w bazie ${f.away.wins}`);\n  if (e.h2h_matches !== f.h2h.n) errors.push(`echo.h2h_matches=${e.h2h_matches}, w bazie ${f.h2h.n}`);\n}\n\nreturn [{\n  json: {\n    ...ctx,\n    valid: errors.length === 0,\n    errors,\n    preview: out && out.preview,\n    predicted_result: out && out.predicted_result,\n    confidence: out && out.confidence,\n  },\n}];\n"
+        "jsCode": "// Węzeł: \"Waliduj odpowiedź AI\" – nie ufamy modelowi, sprawdzamy odpowiedź z danymi z bazy.\nconst ctx = $('Zbuduj prompt').first().json;\nconst resp = $input.first().json;\nconst errors = [];\nlet out = null;\n\ntry {\n  let txt = (resp.choices && resp.choices[0] && resp.choices[0].message && resp.choices[0].message.content) || '';\n  txt = txt.replace(/```json|```/g, '').trim();\n  out = JSON.parse(txt);\n} catch (e) {\n  errors.push('odpowiedź nie jest poprawnym JSON-em');\n}\n\nif (out) {\n  const f = ctx.facts;\n  if (typeof out.preview !== 'string') errors.push('brak pola preview');\n  else {\n    if (out.preview.length < 200 || out.preview.length > 1200) errors.push(`długość zapowiedzi poza zakresem (${out.preview.length} zn.)`);\n    if (!out.preview.includes(f.home_team)) errors.push(`w tekście brak nazwy ${f.home_team}`);\n    if (!out.preview.includes(f.away_team)) errors.push(`w tekście brak nazwy ${f.away_team}`);\n    // Zakazane tematy: całe wyrazy (rdzeń + odmiana). Granice wyrazu przez \\p{L} (flaga u),\n    // bo \\b nie działa z polskimi literami. Nie łapie np. \"składa się\", \"rozkład\", \"przetrenowany\".\n    const FORBIDDEN = [\n      'kontuzj\\\\p{L}*',                          // kontuzja, kontuzji, kontuzjowany...\n      'zawieszon\\\\p{L}*',                        // zawieszony, zawieszona...\n      'transfer\\\\p{L}*',                         // transfer, transferu, transferowy...\n      'trener\\\\p{L}*',                           // trener, trenera, trenerem...\n      'szkoleniow(?:iec|ca|cem|cu|cy|ców)',     // szkoleniowiec, szkoleniowca...\n      'skład(?:zie|u|em|y|ów|ach|ami|om)?',     // skład, składzie, składu... (nie \"składa\")\n    ];\n    const forbiddenRe = new RegExp(`(?<!\\\\p{L})(?:${FORBIDDEN.join('|')})(?!\\\\p{L})`, 'iu');\n    if (forbiddenRe.test(out.preview))\n      errors.push('tekst zawiera informacje spoza bazy (kontuzje/skład/trener/transfery)');\n  }\n  if (!['H', 'D', 'A'].includes(out.predicted_result)) errors.push('predicted_result musi być H, D albo A');\n  if (!['low', 'medium', 'high'].includes(out.confidence)) out.confidence = 'low';\n  const e = out.echo || {};\n  if (e.home_wins_last5 !== f.home.wins) errors.push(`echo.home_wins_last5=${e.home_wins_last5}, w bazie ${f.home.wins}`);\n  if (e.away_wins_last5 !== f.away.wins) errors.push(`echo.away_wins_last5=${e.away_wins_last5}, w bazie ${f.away.wins}`);\n  if (e.h2h_matches !== f.h2h.n) errors.push(`echo.h2h_matches=${e.h2h_matches}, w bazie ${f.h2h.n}`);\n}\n\nreturn [{\n  json: {\n    ...ctx,\n    valid: errors.length === 0,\n    errors,\n    preview: out && out.preview,\n    predicted_result: out && out.predicted_result,\n    confidence: out && out.confidence,\n  },\n}];\n"
       },
       "id": "85a3846c-b57a-5918-820a-ce71d46c2a86",
       "name": "Waliduj odpowiedź AI",
@@ -205,7 +216,7 @@
         "operation": "executeQuery",
         "query": "INSERT INTO previews (fixture_id, preview, predicted_result, confidence, attempts, model, match_date, home_team, away_team)\nVALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, $9) RETURNING id;",
         "options": {
-          "queryReplacement": "={{ [ $json.fixture_id, $json.preview, $json.predicted_result, $json.confidence, $json.attempt + 1, 'claude-haiku-5-5', $json.facts.date, $json.facts.home_team, $json.facts.away_team ] }}"
+          "queryReplacement": "={{ [ $json.fixture_id, $json.preview, $json.predicted_result, $json.confidence, $json.attempt + 1, 'openai/gpt-oss-120b', $json.facts.date, $json.facts.home_team, $json.facts.away_team ] }}"
         }
       },
       "id": "99cdf813-8fd0-5ee8-9c30-e88ee9037287",
@@ -351,7 +362,7 @@
     },
     {
       "parameters": {
-        "content": "## Premier League Match Preview Bot\nBaza: PostgreSQL/Supabase (tabele matches (wyniki z API football-data.org), fixtures, previews).\nAI: Claude (HTTP Request, retry x3).\nKontrola: walidacja odpowiedzi AI względem danych z bazy, 2 ponowienia z informacją zwrotną, alert na Telegram.\nPrzed startem podmień credentials (REPLACE_ME) i chatId.",
+        "content": "## Premier League Match Preview Bot\nBaza: PostgreSQL/Supabase (tabele matches (wyniki z API football-data.org), fixtures, previews).\nAI: Groq, model gpt-oss-120b (HTTP Request, retry x3).\nKontrola: walidacja odpowiedzi AI względem danych z bazy, 2 ponowienia z informacją zwrotną, alert na Telegram.\nPrzed startem podmień credentials (REPLACE_ME) i chatId.",
         "height": 200,
         "width": 480
       },
@@ -433,7 +444,7 @@
       "main": [
         [
           {
-            "node": "Wywołaj Claude (AI)",
+            "node": "Odczekaj (limit Groq)",
             "type": "main",
             "index": 0
           }
@@ -447,7 +458,18 @@
         ]
       ]
     },
-    "Wywołaj Claude (AI)": {
+    "Odczekaj (limit Groq)": {
+      "main": [
+        [
+          {
+            "node": "Wywołaj AI (Groq)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wywołaj AI (Groq)": {
       "main": [
         [
           {

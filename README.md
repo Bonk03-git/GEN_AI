@@ -1,15 +1,17 @@
 # Premier League Match Preview Bot
 
 Automatyczne zapowiedzi meczów Premier League. Bot liczy formę drużyn i bilans bezpośrednich spotkań
-w bazie PostgreSQL/Supabase, prosi Claude o napisanie zapowiedzi wyłącznie na podstawie tych faktów,
+w bazie PostgreSQL/Supabase, prosi model AI (gpt-oss-120b przez darmowe API Groq) o napisanie zapowiedzi wyłącznie na podstawie tych faktów,
 **sprawdza odpowiedź AI z danymi z bazy** i wysyła wynik na Telegram.
+
+**Zaczynasz pracę z projektem?** Przeczytaj [instrukcję dla zespołu](INSTRUKCJA.md).
 
 ## Zawartość repo
 Ścieżki w tym pliku są podane względem katalogu głównego repo. Komendy uruchamiamy z katalogu `pl-preview-bot/`.
 
 | Plik | Opis |
 |---|---|
-| `pl-preview-bot/n8n/premier_league_preview_bot.json` | Eksport workflow n8n (17 węzłów) – importuj przez *Import from file* |
+| `pl-preview-bot/n8n/premier_league_preview_bot.json` | Eksport workflow n8n (18 węzłów) – importuj przez *Import from file* |
 | `pl-preview-bot/n8n/nodes/` | Kod węzłów (SQL i JS) w osobnych plikach, żeby dało się je czytać i testować |
 | `pl-preview-bot/sql/schema.sql` | Schemat bazy (tabele matches, fixtures, previews) z migracją istniejącej bazy |
 | `pl-preview-bot/scripts/import_data.py` | Import wyników i terminarza z API football-data.org do bazy |
@@ -33,8 +35,8 @@ Szczegółowa instrukcja dla wersji lokalnej (Windows, PostgreSQL 17, n8n 1.x): 
    `FOOTBALL_DATA_TOKEN="..." DATABASE_URL="postgresql://..." python scripts/import_data.py`  
    Skrypt pobiera bieżący sezon i 4 poprzednie (`--seasons N`); sezony niedostępne w Twoim planie pomija. Uruchamiaj go cyklicznie (np. cron albo GitHub Actions co tydzień przed piątkiem), żeby baza i terminarz były aktualne.
 3. W n8n: *Import from file* → `pl-preview-bot/n8n/premier_league_preview_bot.json`.
-4. Podmień credentials (węzły z `REPLACE_ME`): Postgres, nagłówek `x-api-key` dla Anthropic
-   (Header Auth: Name `x-api-key`, Value = klucz), Telegram Bot; wpisz `chatId` w trzech węzłach Telegram.
+4. Podmień credentials (węzły z `REPLACE_ME`): Postgres, klucz Groq
+   (Header Auth: Name `Authorization`, Value = `Bearer <klucz>`), Telegram Bot; wpisz `chatId` w trzech węzłach Telegram.
 5. W *Settings → Error workflow* wskaż ten sam workflow (aktywuje ścieżkę „Błąd workflow”).
 6. Kliknij *Execute workflow* przy „Start ręczny (demo)”.
 
@@ -59,7 +61,7 @@ Szczegóły: [URUCHOMIENIE.md](URUCHOMIENIE.md), sekcja „Testy”.
 3. Pętla po meczach
 4. Postgres: forma 5 ostatnich meczów obu drużyn + bilans 10 ostatnich H2H
 5. Code: budowa promptu z faktami
-6. HTTP Request: Claude (retry ×3, timeout 30 s)
+6. Wait 20 s (limit darmowego planu Groq), potem HTTP Request: Groq (retry ×3, timeout 30 s)
 7. Code: walidacja odpowiedzi (JSON, długość, nazwy drużyn, zakazane słowa, liczby „echo” vs baza)
 8. IF: odpowiedź poprawna?
 9. Postgres: zapis do `previews`
@@ -85,8 +87,8 @@ Szczegóły: [URUCHOMIENIE.md](URUCHOMIENIE.md), sekcja „Testy”.
 - **Ponowienie po walidacji:** w węźle „Zbuduj prompt” zmień `DEMO_BREAK = false` na `true`. Pierwsza odpowiedź AI
   będzie miała błędną liczbę w polu `echo`, walidacja ją odrzuci, a druga próba przejdzie (w Telegramie „prób AI: 2”,
   w `previews.attempts` = 2). Po filmie przywróć `false`.
-- **Alert po błędzie API:** w credentials Anthropic wpisz zły klucz. Po 3 próbach zobaczysz alert na Telegramie.
+- **Alert po błędzie API:** w credentials Groq wpisz zły klucz. Po 3 próbach zobaczysz alert na Telegramie.
 
 ## Nie testowane na żywo
 Kod SQL i węzły Code przetestowałem lokalnie na Postgresie z danymi syntetycznymi. Import z API football-data.org (przetestowany na atrapie odpowiedzi zgodnej z dokumentacją v4),
-węzły Telegram i wywołanie API Claude trzeba sprawdzić u siebie przy pierwszym uruchomieniu.
+węzły Telegram i wywołanie API Groq trzeba sprawdzić u siebie przy pierwszym uruchomieniu.

@@ -11,7 +11,7 @@ Ogólny opis projektu jest w [README.md](README.md).
 | Node.js | 22.x | n8n 2.x wymaga Node 24, dlatego używamy n8n 1.x |
 | n8n | 1.123.104 | `npm install -g n8n@1.123.104` |
 | Token football-data.org | plan Free | https://www.football-data.org/client/register |
-| Klucz API Anthropic | — | https://console.anthropic.com |
+| Klucz API Groq | plan Free | https://console.groq.com |
 | Bot Telegram | — | token od @BotFather |
 
 ## 1. Plik `.env`
@@ -102,7 +102,7 @@ Panel: http://localhost:5678. Przy pierwszym uruchomieniu zakłada się lokalne 
 | Węzły | Typ credentials | Wartości |
 |---|---|---|
 | Pobierz najbliższe mecze, Pobierz statystyki z bazy, Zapisz zapowiedź w bazie | Postgres | Host `localhost`, Database `pl_preview`, User `postgres`, hasło z `.env`, Port `5432`, SSL: disable |
-| Wywołaj Claude (AI) | Header Auth | Name `x-api-key`, Value = klucz API Anthropic |
+| Wywołaj AI (Groq) | Header Auth | Name `Authorization`, Value = `Bearer <klucz Groq>` (słowo Bearer, spacja, klucz) |
 | Wyślij zapowiedź na Telegram, Alert na Telegram, Alert globalny | Telegram API | token bota |
 
 Credentials zakłada się raz, a w kolejnych węzłach wybiera z listy.
@@ -162,7 +162,8 @@ Po zmianie plików w `n8n/nodes/` trzeba zregenerować eksport: `python build/ma
 | Workflow kończy się bez zapowiedzi | brak meczów w oknie 3 dni (patrz punkt 5) albo wszystkie mają już wpis w `previews` |
 | `connection refused` w węźle Postgres | serwis nie działa: `Start-Service postgresql-x64-17` (PowerShell jako administrator) |
 | `password authentication failed` | złe hasło w credentials Postgres, porównaj z `.env` |
-| HTTP 401 w „Wywołaj Claude (AI)” | zły klucz API albo Name nagłówka inny niż `x-api-key` |
+| HTTP 401 w „Wywołaj AI (Groq)” | zły klucz, brak `Bearer ` przed kluczem albo Name inny niż `Authorization` |
+| HTTP 429 w „Wywołaj AI (Groq)” | limit darmowego planu; sprawdź https://console.groq.com/settings/limits, ew. wydłuż „Odczekaj (limit Groq)” |
 | Telegram `chat not found` | zły `chatId` albo do bota nie wysłano jeszcze żadnej wiadomości |
 | `n8n` wymaga nowszego Node | zainstalowano n8n 2.x, potrzebna jest wersja `n8n@1.123.104` |
 | Brak danych o drużynie | nazwa w `fixtures` nie pasuje do `matches`; ponów import |

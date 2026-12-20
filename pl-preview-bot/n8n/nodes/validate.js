@@ -5,7 +5,7 @@ const errors = [];
 let out = null;
 
 try {
-  let txt = (resp.content && resp.content[0] && resp.content[0].text) || '';
+  let txt = (resp.choices && resp.choices[0] && resp.choices[0].message && resp.choices[0].message.content) || '';
   txt = txt.replace(/```json|```/g, '').trim();
   out = JSON.parse(txt);
 } catch (e) {

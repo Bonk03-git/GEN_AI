@@ -1,6 +1,6 @@
 # Wymagania projektu
 
-Premier League Match Preview Bot (`pl-preview-bot/`): n8n + PostgreSQL + Claude generuje zapowiedzi meczów
+Premier League Match Preview Bot (`pl-preview-bot/`): n8n + PostgreSQL + Groq generuje zapowiedzi meczów
 wyłącznie na podstawie faktów z bazy i weryfikuje odpowiedź AI. Cel tej rundy prac: pokryć projekt
 automatycznymi testami, naprawić znalezione błędy i utrzymać spójność kodu węzłów z eksportem workflow.
 
@@ -10,7 +10,7 @@ automatycznymi testami, naprawić znalezione błędy i utrzymać spójność kod
 - Testy JS: wbudowany `node --test` (bez npm i bez zależności). Testy Python: `pytest`.
 - Jedna komenda do wszystkich testów (z katalogu `pl-preview-bot`): `python run_tests.py`.
 - Testy bazodanowe działają na osobnej bazie `pl_preview_test`, nigdy na `pl_preview`.
-- Bez prawdziwych wywołań sieciowych w testach (football-data.org, Anthropic, Telegram są mockowane albo pomijane).
+- Bez prawdziwych wywołań sieciowych w testach (football-data.org, Groq, Telegram są mockowane albo pomijane).
 - Nie zmieniamy wersji n8n (1.x) ani nazw węzłów w workflow (kod węzłów odwołuje się do nich przez `$('Nazwa')`).
 
 ## Lista zadań

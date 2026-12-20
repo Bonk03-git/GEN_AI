@@ -15,7 +15,8 @@ NODE_FILES = {
 
 PG = {"postgres": {"id": "REPLACE_ME", "name": "Supabase Postgres"}}
 TG = {"telegramApi": {"id": "REPLACE_ME", "name": "Telegram Bot"}}
-ANTH = {"httpHeaderAuth": {"id": "REPLACE_ME", "name": "Anthropic API key (x-api-key)"}}
+GROQ = {"httpHeaderAuth": {"id": "REPLACE_ME", "name": "Groq API key (Authorization)"}}
+MODEL = "openai/gpt-oss-120b"
 
 # Stałe ID (uuid5 z nazwy) -> deterministyczny eksport przy każdym uruchomieniu.
 NS = uuid.uuid5(uuid.NAMESPACE_URL, "pl-preview-bot/n8n")
@@ -39,17 +40,19 @@ add("Pobierz statystyki z bazy", "n8n-nodes-base.postgres", 2.5,
     [720, 0], PG, onError="continueErrorOutput")
 add("Zbuduj prompt", "n8n-nodes-base.code", 2, {"jsCode": rd(NODE_FILES["Zbuduj prompt"])}, [960, 0],
     onError="continueErrorOutput")
-add("Wywołaj Claude (AI)", "n8n-nodes-base.httpRequest", 4.2, {
-    "method": "POST", "url": "https://api.anthropic.com/v1/messages",
+# Darmowy plan Groq: 8 tys. tokenów/min, jedno zapytanie to do ok. 2,6 tys. -> maks. 3 na minutę.
+add("Odczekaj (limit Groq)", "n8n-nodes-base.wait", 1.1, {"amount": 20, "unit": "seconds"}, [1080, 180],
+    webhookId=str(uuid.uuid5(NS, "webhook:Odczekaj (limit Groq)")))
+add("Wywołaj AI (Groq)", "n8n-nodes-base.httpRequest", 4.2, {
+    "method": "POST", "url": "https://api.groq.com/openai/v1/chat/completions",
     "authentication": "genericCredentialType", "genericAuthType": "httpHeaderAuth",
     "sendHeaders": True,
     "headerParameters": {"parameters": [
-        {"name": "anthropic-version", "value": "2023-06-01"},
         {"name": "content-type", "value": "application/json"}]},
     "sendBody": True, "specifyBody": "json",
-    "jsonBody": "={{ JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 900, messages: [{ role: 'user', content: $json.prompt }] }) }}",
+    "jsonBody": "={{ JSON.stringify({ model: '" + MODEL + "', max_completion_tokens: 2000, reasoning_effort: 'low', response_format: { type: 'json_object' }, messages: [{ role: 'user', content: $json.prompt }] }) }}",
     "options": {"timeout": 30000}},
-    [1200, 0], ANTH, retryOnFail=True, maxTries=3, waitBetweenTries=3000, onError="continueErrorOutput")
+    [1200, 0], GROQ, retryOnFail=True, maxTries=3, waitBetweenTries=5000, onError="continueErrorOutput")
 add("Waliduj odpowiedź AI", "n8n-nodes-base.code", 2, {"jsCode": rd(NODE_FILES["Waliduj odpowiedź AI"])}, [1440, 0])
 
 def cond(left, right, typ, op, single=False, key=""):
@@ -63,7 +66,7 @@ add("Odpowiedź poprawna?", "n8n-nodes-base.if", 2.2,
 add("Zapisz zapowiedź w bazie", "n8n-nodes-base.postgres", 2.5, {
     "operation": "executeQuery",
     "query": "INSERT INTO previews (fixture_id, preview, predicted_result, confidence, attempts, model, match_date, home_team, away_team)\nVALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, $9) RETURNING id;",
-    "options": {"queryReplacement": "={{ [ $json.fixture_id, $json.preview, $json.predicted_result, $json.confidence, $json.attempt + 1, 'claude-haiku-5-5', $json.facts.date, $json.facts.home_team, $json.facts.away_team ] }}"}},
+    "options": {"queryReplacement": "={{ [ $json.fixture_id, $json.preview, $json.predicted_result, $json.confidence, $json.attempt + 1, '" + MODEL + "', $json.facts.date, $json.facts.home_team, $json.facts.away_team ] }}"}},
     [1920, -90], PG)
 RES = {"H": "gospodarze", "D": "remis", "A": "goście"}
 add("Wyślij zapowiedź na Telegram", "n8n-nodes-base.telegram", 1.2, {
@@ -84,7 +87,7 @@ add("Alert globalny", "n8n-nodes-base.telegram", 1.2, {
     "text": "={{ '🚨 Workflow \"' + $json.workflow.name + '\" zakończył się błędem w węźle ' + ($json.execution.lastNodeExecuted || '?') + ': ' + $json.execution.error.message }}",
     "additionalFields": {"appendAttribution": False}}, [240, 560], TG)
 add("Notatka", "n8n-nodes-base.stickyNote", 1, {
-    "content": "## Premier League Match Preview Bot\nBaza: PostgreSQL/Supabase (tabele matches (wyniki z API football-data.org), fixtures, previews).\nAI: Claude (HTTP Request, retry x3).\nKontrola: walidacja odpowiedzi AI względem danych z bazy, 2 ponowienia z informacją zwrotną, alert na Telegram.\nPrzed startem podmień credentials (REPLACE_ME) i chatId.",
+    "content": "## Premier League Match Preview Bot\nBaza: PostgreSQL/Supabase (tabele matches (wyniki z API football-data.org), fixtures, previews).\nAI: Groq, model gpt-oss-120b (HTTP Request, retry x3).\nKontrola: walidacja odpowiedzi AI względem danych z bazy, 2 ponowienia z informacją zwrotną, alert na Telegram.\nPrzed startem podmień credentials (REPLACE_ME) i chatId.",
     "height": 200, "width": 480}, [-20, -260])
 
 def link(a, b, out=0, idx=0):
@@ -99,10 +102,11 @@ link("Pobierz najbliższe mecze", L)
 link(L, "Pobierz statystyki z bazy", out=1)          # wyjście 1 = "loop"
 link("Pobierz statystyki z bazy", "Zbuduj prompt", out=0)
 link("Pobierz statystyki z bazy", "Przygotuj alert", out=1)
-link("Zbuduj prompt", "Wywołaj Claude (AI)", out=0)
+link("Zbuduj prompt", "Odczekaj (limit Groq)", out=0)
+link("Odczekaj (limit Groq)", "Wywołaj AI (Groq)")
 link("Zbuduj prompt", "Przygotuj alert", out=1)
-link("Wywołaj Claude (AI)", "Waliduj odpowiedź AI", out=0)
-link("Wywołaj Claude (AI)", "Przygotuj alert", out=1)
+link("Wywołaj AI (Groq)", "Waliduj odpowiedź AI", out=0)
+link("Wywołaj AI (Groq)", "Przygotuj alert", out=1)
 link("Waliduj odpowiedź AI", "Odpowiedź poprawna?")
 link("Odpowiedź poprawna?", "Zapisz zapowiedź w bazie", out=0)
 link("Odpowiedź poprawna?", "Ile prób zostało?", out=1)

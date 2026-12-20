@@ -10,9 +10,10 @@ const stats = { form: [
   h2h: { n: 10, home_team_wins: 5, draws: 3, away_team_wins: 2 } };
 
 const text = 'Arsenal podejmuje Chelsea w meczu, w którym gospodarze mają za sobą słabszy okres: tylko jedna wygrana w ostatnich pięciu spotkaniach i bilans bramek 7:13. Goście są w lepszej dyspozycji, ale bezpośrednie pojedynki z ostatnich lat przemawiają za Arsenalem (5 zwycięstw w 10 meczach). Spodziewamy się wyrównanego, walczonego spotkania.';
-const ok = { content: [{ text: JSON.stringify({ preview: text, predicted_result: 'H', confidence: 'medium', echo: { home_wins_last5: 1, away_wins_last5: 2, h2h_matches: 10 } }) }] };
-const bad = { content: [{ text: '```json\n' + JSON.stringify({ preview: text + ' Trener Arteta ...', predicted_result: 'H', confidence: 'high', echo: { home_wins_last5: 2, away_wins_last5: 2, h2h_matches: 10 } }) + '\n```' }] };
-const garbage = { content: [{ text: 'Oto zapowiedź: ...' }] };
+const reply = content => ({ choices: [{ message: { role: 'assistant', content } }] }); // format odpowiedzi Groq
+const ok = reply(JSON.stringify({ preview: text, predicted_result: 'H', confidence: 'medium', echo: { home_wins_last5: 1, away_wins_last5: 2, h2h_matches: 10 } }));
+const bad = reply('```json\n' + JSON.stringify({ preview: text + ' Trener Arteta ...', predicted_result: 'H', confidence: 'high', echo: { home_wins_last5: 2, away_wins_last5: 2, h2h_matches: 10 } }) + '\n```');
+const garbage = reply('Oto zapowiedź: ...');
 
 const buildPrompt = (fx, input) => run(load('build_prompt.js'), { 'Pętla po meczach': fx }, input);
 const validate = (ctx, input) => run(load('validate.js'), { 'Zbuduj prompt': ctx }, input);
@@ -45,6 +46,11 @@ test('validate: śmieciowa odpowiedź -> !valid', () => {
   assert.ok(!validate(ctx, garbage).valid);
 });
 
+test('validate: pusta odpowiedź (np. ucięta przez limit tokenów) -> !valid, bez wyjątku', () => {
+  assert.ok(!validate(ctx, reply('')).valid);
+  assert.ok(!validate(ctx, {}).valid);
+});
+
 test('build_prompt (retry): attempt === 1 i "POPRZEDNIA ODPOWIEDŹ ODRZUCONA"', () => {
   const retry = buildPrompt(fixture, badResult);
   assert.strictEqual(retry.attempt, 1);
@@ -60,7 +66,7 @@ test('alert: walidacja nieudana po 3 próbach -> tekst z nazwami drużyn', () =>
 });
 
 test('alert: błąd HTTP 401 -> tekst z nazwami drużyn i kodem 401', () => {
-  const a = alert({ error: { message: 'HTTP 401 invalid x-api-key' } });
+  const a = alert({ error: { message: 'HTTP 401 Invalid API Key' } });
   assert.strictEqual(typeof a.text, 'string');
   assert.ok(a.text.length > 0);
   assert.ok(a.text.includes('Arsenal'));

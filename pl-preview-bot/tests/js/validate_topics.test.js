@@ -15,8 +15,8 @@ const TOPIC_ERROR = /informacje spoza bazy/;
 
 const validate = sentence => {
   const preview = `${BASE} ${sentence}`;
-  const resp = { content: [{ text: JSON.stringify({ preview, predicted_result: 'H', confidence: 'medium',
-    echo: { home_wins_last5: 1, away_wins_last5: 2, h2h_matches: 10 } }) }] };
+  const resp = { choices: [{ message: { content: JSON.stringify({ preview, predicted_result: 'H', confidence: 'medium',
+    echo: { home_wins_last5: 1, away_wins_last5: 2, h2h_matches: 10 } }) } }] };
   return run(load('validate.js'), { 'Zbuduj prompt': ctx }, resp);
 };
 
