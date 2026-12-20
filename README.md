@@ -1,10 +1,23 @@
 # Premier League Match Preview Bot
 
-Automatyczne zapowiedzi meczów Premier League. Bot liczy formę drużyn i bilans bezpośrednich spotkań
-w bazie PostgreSQL/Supabase, prosi model AI (gpt-oss-120b przez darmowe API Groq) o napisanie zapowiedzi wyłącznie na podstawie tych faktów,
-**sprawdza odpowiedź AI z danymi z bazy** i wysyła wynik na Telegram.
+Bot, który sam pisze zapowiedzi meczów Premier League i wysyła je na Telegram.
 
-**Zaczynasz pracę z projektem?** Przeczytaj [instrukcję dla zespołu](INSTRUKCJA.md).
+> 📖 **Instrukcja obsługi: [INSTRUKCJA.md](INSTRUKCJA.md)** (w katalogu głównym repo).
+> Szczegółowa instalacja na Windows, z komendami: [URUCHOMIENIE.md](URUCHOMIENIE.md).
+
+## Na czym polega rozwiązanie
+**Problem:** AI dobrze pisze teksty, ale potrafi zmyślać wyniki, kontuzje czy składy.
+
+**Pomysł:** fakty liczy baza danych, AI tylko układa z nich tekst, a bot sprawdza odpowiedź przed wysłaniem.
+
+1. **Dane:** skrypt pobiera wyniki i terminarz z football-data.org do bazy PostgreSQL.
+2. **Start:** w każdy piątek o 9:00 (albo ręcznie) n8n wybiera mecze z najbliższych 3 dni.
+3. **Fakty:** baza liczy formę obu drużyn z 5 ostatnich meczów i bilans do 10 ostatnich bezpośrednich spotkań.
+4. **Tekst:** model `gpt-oss-120b` (darmowe API Groq) pisze zapowiedź i typuje wynik na podstawie tych danych.
+5. **Kontrola:** bot sprawdza format i długość tekstu, nazwy drużyn, zakazane tematy oraz to, czy kontrolne liczby podane przez AI zgadzają się z bazą.
+6. **Wynik:** poprawna zapowiedź trafia do bazy i na Telegram. Błędną AI poprawia maksymalnie 2 razy, a jeśli to nie pomoże, przychodzi alert.
+
+**Technologie:** n8n, PostgreSQL, Groq, Telegram, Python, JavaScript.
 
 ## Zawartość repo
 Ścieżki w tym pliku są podane względem katalogu głównego repo. Komendy uruchamiamy z katalogu `pl-preview-bot/`.
