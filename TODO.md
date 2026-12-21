@@ -12,8 +12,9 @@
 ## Do zrobienia
 
 ### 1. Dokończenie w n8n
-- [ ] Usunąć testowe `LIMIT 1` z „Pobierz najbliższe mecze” (i przywrócić `CURRENT_DATE + 3`, jeśli było zmienione).
-- [ ] *Settings* → *Error workflow* → wskazać ten sam workflow → zapisać.
+- [x] Zaimportować nowy workflow (cały tydzień + raport o pominiętych meczach), wybrać credentials i wpisać chat id.
+- [x] Usunąć testowe `LIMIT 1` z „Pobierz najbliższe mecze” (nowy import workflow robi to sam).
+- [x] *Settings* → *Error workflow* → wskazać ten sam workflow → zapisać.
 - [ ] Włączyć przełącznik *Active* (piątki 9:00, n8n musi być uruchomione, a komputer włączony).
 
 ### 2. Dane

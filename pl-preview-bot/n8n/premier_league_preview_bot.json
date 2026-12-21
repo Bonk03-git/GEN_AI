@@ -38,7 +38,66 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT f.id, f.match_date::text AS match_date, f.kickoff, f.home_team, f.away_team\nFROM fixtures f\nWHERE f.match_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 3\n  AND NOT EXISTS (SELECT 1 FROM previews p WHERE p.fixture_id = f.id)\nORDER BY f.match_date, f.kickoff;\n",
+        "query": "-- Zawsze zwraca 1 wiersz. To samo okno 7 dni co w fixtures_query.sql.\nWITH w AS (\n  SELECT f.id, f.match_date, f.kickoff, f.home_team, f.away_team,\n         EXISTS (SELECT 1 FROM previews p WHERE p.fixture_id = f.id) AS has_preview\n  FROM fixtures f\n  WHERE f.match_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 6\n), last_season AS (\n  SELECT home_team, away_team FROM matches WHERE season = (SELECT MAX(season) FROM matches)\n), teams AS (\n  SELECT home_team AS team FROM last_season UNION SELECT away_team FROM last_season\n)\nSELECT CURRENT_DATE::text AS date_from,\n       (CURRENT_DATE + 6)::text AS date_to,\n       (SELECT COUNT(*) FROM w)::int AS total,\n       (SELECT COALESCE(json_agg(home_team || ' - ' || away_team || ' (' || match_date || ')'\n                                 ORDER BY match_date, kickoff, id), '[]'::json)\n        FROM w WHERE has_preview) AS skipped,\n       (SELECT COALESCE(json_agg(team ORDER BY team), '[]'::json)\n        FROM teams WHERE NOT EXISTS (SELECT 1 FROM w WHERE team IN (w.home_team, w.away_team))) AS teams_without_match;\n",
+        "options": {}
+      },
+      "id": "3a44992d-844b-5e72-996f-c8baffb77467",
+      "name": "Sprawdź terminarz",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        120,
+        90
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Węzeł: \"Raport terminarza\" – mówi, których meczów bot NIE opisze i dlaczego.\n// Pusta lista = nic do zgłoszenia, wiadomość na Telegram nie jest wysyłana.\nconst s = $input.first().json;\nconst range = `${s.date_from} – ${s.date_to}`;\n\nif (s.total === 0) {\n  return [{ json: { text: `⚠️ Premier League Bot – nie wykryto żadnego meczu w terminarzu (${range}).\\n` +\n    'Zapowiedzi nie będzie. Jeśli kolejka jest w tym tygodniu, uruchom import danych (import_data.py).' } }];\n}\n\nconst parts = [];\nif (s.skipped.length)\n  parts.push(`Pominięte, bo zapowiedź jest już w bazie:\\n- ${s.skipped.join('\\n- ')}`);\nif (s.teams_without_match.length)\n  parts.push(`Nie wykryto meczu dla drużyn: ${s.teams_without_match.join(', ')}.\\n` +\n    'Nie grają w tym tygodniu albo terminarz jest nieaktualny (uruchom import_data.py).');\nif (!parts.length) return [];\n\nreturn [{ json: { text: `⚠️ Premier League Bot – mecze bez nowej zapowiedzi (${range}).\\n` +\n  `W terminarzu: ${s.total}, do opisania teraz: ${s.total - s.skipped.length}.\\n\\n${parts.join('\\n\\n')}` } }];\n"
+      },
+      "id": "1d519251-df19-5c08-820f-eda29f7cba9d",
+      "name": "Raport terminarza",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "REPLACE_WITH_CHAT_ID",
+        "text": "={{ $json.text.replace(/&/g, '&amp;').replace(/</g, '&lt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "c7970df2-0452-5bb7-ad2b-8e39f623fe74",
+      "name": "Raport na Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        -180
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_ME",
+          "name": "Telegram Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT f.id, f.match_date::text AS match_date, f.kickoff, f.home_team, f.away_team\nFROM fixtures f\nWHERE f.match_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 6\n  AND NOT EXISTS (SELECT 1 FROM previews p WHERE p.fixture_id = f.id)\nORDER BY f.match_date, f.kickoff;\n",
         "options": {}
       },
       "id": "d6376cea-fb6d-5244-b3ff-024cb68a6a67",
@@ -46,7 +105,7 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.5,
       "position": [
-        240,
+        300,
         90
       ],
       "credentials": {
@@ -166,7 +225,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Węzeł: \"Waliduj odpowiedź AI\" – nie ufamy modelowi, sprawdzamy odpowiedź z danymi z bazy.\nconst ctx = $('Zbuduj prompt').first().json;\nconst resp = $input.first().json;\nconst errors = [];\nlet out = null;\n\ntry {\n  let txt = (resp.choices && resp.choices[0] && resp.choices[0].message && resp.choices[0].message.content) || '';\n  txt = txt.replace(/```json|```/g, '').trim();\n  out = JSON.parse(txt);\n} catch (e) {\n  errors.push('odpowiedź nie jest poprawnym JSON-em');\n}\n\nif (out) {\n  const f = ctx.facts;\n  if (typeof out.preview !== 'string') errors.push('brak pola preview');\n  else {\n    if (out.preview.length < 200 || out.preview.length > 1200) errors.push(`długość zapowiedzi poza zakresem (${out.preview.length} zn.)`);\n    if (!out.preview.includes(f.home_team)) errors.push(`w tekście brak nazwy ${f.home_team}`);\n    if (!out.preview.includes(f.away_team)) errors.push(`w tekście brak nazwy ${f.away_team}`);\n    // Zakazane tematy: całe wyrazy (rdzeń + odmiana). Granice wyrazu przez \\p{L} (flaga u),\n    // bo \\b nie działa z polskimi literami. Nie łapie np. \"składa się\", \"rozkład\", \"przetrenowany\".\n    const FORBIDDEN = [\n      'kontuzj\\\\p{L}*',                          // kontuzja, kontuzji, kontuzjowany...\n      'zawieszon\\\\p{L}*',                        // zawieszony, zawieszona...\n      'transfer\\\\p{L}*',                         // transfer, transferu, transferowy...\n      'trener\\\\p{L}*',                           // trener, trenera, trenerem...\n      'szkoleniow(?:iec|ca|cem|cu|cy|ców)',     // szkoleniowiec, szkoleniowca...\n      'skład(?:zie|u|em|y|ów|ach|ami|om)?',     // skład, składzie, składu... (nie \"składa\")\n    ];\n    const forbiddenRe = new RegExp(`(?<!\\\\p{L})(?:${FORBIDDEN.join('|')})(?!\\\\p{L})`, 'iu');\n    if (forbiddenRe.test(out.preview))\n      errors.push('tekst zawiera informacje spoza bazy (kontuzje/skład/trener/transfery)');\n  }\n  if (!['H', 'D', 'A'].includes(out.predicted_result)) errors.push('predicted_result musi być H, D albo A');\n  if (!['low', 'medium', 'high'].includes(out.confidence)) out.confidence = 'low';\n  const e = out.echo || {};\n  if (e.home_wins_last5 !== f.home.wins) errors.push(`echo.home_wins_last5=${e.home_wins_last5}, w bazie ${f.home.wins}`);\n  if (e.away_wins_last5 !== f.away.wins) errors.push(`echo.away_wins_last5=${e.away_wins_last5}, w bazie ${f.away.wins}`);\n  if (e.h2h_matches !== f.h2h.n) errors.push(`echo.h2h_matches=${e.h2h_matches}, w bazie ${f.h2h.n}`);\n}\n\nreturn [{\n  json: {\n    ...ctx,\n    valid: errors.length === 0,\n    errors,\n    preview: out && out.preview,\n    predicted_result: out && out.predicted_result,\n    confidence: out && out.confidence,\n  },\n}];\n"
+        "jsCode": "// Węzeł: \"Waliduj odpowiedź AI\" – nie ufamy modelowi, sprawdzamy odpowiedź z danymi z bazy.\nconst ctx = $('Zbuduj prompt').first().json;\nconst resp = $input.first().json;\nconst errors = [];\n\n// Baza ma skrócone nazwy (\"Man United\"), a AI pisze też pełne i odmienione (\"z Manchesterem United\", \"Aston Villi\").\n// Kluby z Manchesteru: wymagany drugi człon (United / City). Pozostałe: wystarczy nazwa bez dopisku (np. \"Leeds\").\nconst mentions = (text, team) => {\n  const man = team.match(/^Man(?:chester)? (United|City)$/);\n  const pattern = man\n    ? `Man(?:chester\\\\p{L}*)?\\\\s+${man[1] === 'United' ? '(?:United|Utd)' : 'City'}`\n    : team.replace(/ (?:City|Town|United|Utd|Hove|Villa)$/, '').replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\n  return new RegExp(`(?<!\\\\p{L})${pattern}`, 'u').test(text);\n};\nlet out = null;\n\ntry {\n  let txt = (resp.choices && resp.choices[0] && resp.choices[0].message && resp.choices[0].message.content) || '';\n  txt = txt.replace(/```json|```/g, '').trim();\n  out = JSON.parse(txt);\n} catch (e) {\n  errors.push('odpowiedź nie jest poprawnym JSON-em');\n}\n\nif (out) {\n  const f = ctx.facts;\n  if (typeof out.preview !== 'string') errors.push('brak pola preview');\n  else {\n    if (out.preview.length < 200 || out.preview.length > 1200) errors.push(`długość zapowiedzi poza zakresem (${out.preview.length} zn.)`);\n    if (!mentions(out.preview, f.home_team)) errors.push(`w tekście brak nazwy ${f.home_team}`);\n    if (!mentions(out.preview, f.away_team)) errors.push(`w tekście brak nazwy ${f.away_team}`);\n    // Zakazane tematy: całe wyrazy (rdzeń + odmiana). Granice wyrazu przez \\p{L} (flaga u),\n    // bo \\b nie działa z polskimi literami. Nie łapie np. \"składa się\", \"rozkład\", \"przetrenowany\".\n    const FORBIDDEN = [\n      'kontuzj\\\\p{L}*',                          // kontuzja, kontuzji, kontuzjowany...\n      'zawieszon\\\\p{L}*',                        // zawieszony, zawieszona...\n      'transfer\\\\p{L}*',                         // transfer, transferu, transferowy...\n      'trener\\\\p{L}*',                           // trener, trenera, trenerem...\n      'szkoleniow(?:iec|ca|cem|cu|cy|ców)',     // szkoleniowiec, szkoleniowca...\n      'skład(?:zie|u|em|y|ów|ach|ami|om)?',     // skład, składzie, składu... (nie \"składa\")\n    ];\n    const forbiddenRe = new RegExp(`(?<!\\\\p{L})(?:${FORBIDDEN.join('|')})(?!\\\\p{L})`, 'iu');\n    if (forbiddenRe.test(out.preview))\n      errors.push('tekst zawiera informacje spoza bazy (kontuzje/skład/trener/transfery)');\n  }\n  if (!['H', 'D', 'A'].includes(out.predicted_result)) errors.push('predicted_result musi być H, D albo A');\n  if (!['low', 'medium', 'high'].includes(out.confidence)) out.confidence = 'low';\n  const e = out.echo || {};\n  if (e.home_wins_last5 !== f.home.wins) errors.push(`echo.home_wins_last5=${e.home_wins_last5}, w bazie ${f.home.wins}`);\n  if (e.away_wins_last5 !== f.away.wins) errors.push(`echo.away_wins_last5=${e.away_wins_last5}, w bazie ${f.away.wins}`);\n  if (e.h2h_matches !== f.h2h.n) errors.push(`echo.h2h_matches=${e.h2h_matches}, w bazie ${f.h2h.n}`);\n}\n\nreturn [{\n  json: {\n    ...ctx,\n    valid: errors.length === 0,\n    errors,\n    preview: out && out.preview,\n    predicted_result: out && out.predicted_result,\n    confidence: out && out.confidence,\n  },\n}];\n"
       },
       "id": "85a3846c-b57a-5918-820a-ce71d46c2a86",
       "name": "Waliduj odpowiedź AI",
@@ -237,9 +296,10 @@
     {
       "parameters": {
         "chatId": "REPLACE_WITH_CHAT_ID",
-        "text": "={{ (() => { const v = $('Waliduj odpowiedź AI').first().json; const r = {H:'gospodarze', D:'remis', A:'goście'}; return '⚽ ' + v.facts.home_team + ' - ' + v.facts.away_team + ' (' + v.facts.date + ')\\n\\n' + v.preview + '\\n\\nTyp: ' + r[v.predicted_result] + ' (pewność: ' + v.confidence + ', prób AI: ' + (v.attempt + 1) + ')'; })() }}",
+        "text": "={{ (() => { const v = $('Waliduj odpowiedź AI').first().json; const r = {H:'gospodarze', D:'remis', A:'goście'}; return '⚽ ' + v.facts.home_team + ' - ' + v.facts.away_team + ' (' + v.facts.date + ')\\n\\n' + v.preview + '\\n\\nTyp: ' + r[v.predicted_result] + ' (pewność: ' + v.confidence + ', prób AI: ' + (v.attempt + 1) + ')'; })().replace(/&/g, '&amp;').replace(/</g, '&lt;') }}",
         "additionalFields": {
-          "appendAttribution": false
+          "appendAttribution": false,
+          "parse_mode": "HTML"
         }
       },
       "id": "9c6c9f79-c81a-594e-8968-6b209e7bee61",
@@ -306,9 +366,10 @@
     {
       "parameters": {
         "chatId": "REPLACE_WITH_CHAT_ID",
-        "text": "={{ $json.text }}",
+        "text": "={{ $json.text.replace(/&/g, '&amp;').replace(/</g, '&lt;') }}",
         "additionalFields": {
-          "appendAttribution": false
+          "appendAttribution": false,
+          "parse_mode": "HTML"
         }
       },
       "id": "bf720f96-28f5-519c-bef0-658abac27e0f",
@@ -340,9 +401,10 @@
     {
       "parameters": {
         "chatId": "REPLACE_WITH_CHAT_ID",
-        "text": "={{ '🚨 Workflow \"' + $json.workflow.name + '\" zakończył się błędem w węźle ' + ($json.execution.lastNodeExecuted || '?') + ': ' + $json.execution.error.message }}",
+        "text": "={{ ('🚨 Workflow \"' + $json.workflow.name + '\" zakończył się błędem w węźle ' + ($json.execution.lastNodeExecuted || '?') + ': ' + $json.execution.error.message).replace(/&/g, '&amp;').replace(/</g, '&lt;') }}",
         "additionalFields": {
-          "appendAttribution": false
+          "appendAttribution": false,
+          "parse_mode": "HTML"
         }
       },
       "id": "e3606a77-f9ee-530e-90c5-e14ff236279b",
@@ -381,7 +443,7 @@
       "main": [
         [
           {
-            "node": "Pobierz najbliższe mecze",
+            "node": "Sprawdź terminarz",
             "type": "main",
             "index": 0
           }
@@ -392,7 +454,34 @@
       "main": [
         [
           {
+            "node": "Sprawdź terminarz",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sprawdź terminarz": {
+      "main": [
+        [
+          {
+            "node": "Raport terminarza",
+            "type": "main",
+            "index": 0
+          },
+          {
             "node": "Pobierz najbliższe mecze",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Raport terminarza": {
+      "main": [
+        [
+          {
+            "node": "Raport na Telegram",
             "type": "main",
             "index": 0
           }

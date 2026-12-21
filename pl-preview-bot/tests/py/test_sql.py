@@ -6,7 +6,7 @@ Dane syntetyczne:
 - Beta: tylko mecze z Alpha -> forma z ostatnich 5 H2H,
 - Omega: 2 mecze (< 5),
 - Alpha vs Omega: brak H2H,
-- fixtures w oknie i poza oknem dziś..+3 dni, jeden z wpisem w previews.
+- fixtures w oknie i poza oknem dziś..+6 dni (7 dni), jeden z wpisem w previews.
 """
 from datetime import date
 from pathlib import Path
@@ -57,7 +57,7 @@ def data(db):
         fixtures = {}
         for key, offset, kickoff in [("yesterday", -1, "12:00 UTC"), ("today", 0, "20:00 UTC"),
                                      ("tomorrow_with_preview", 1, "15:00 UTC"),
-                                     ("plus3", 3, "17:30 UTC"), ("plus4", 4, "14:00 UTC")]:
+                                     ("plus6", 6, "17:30 UTC"), ("plus7", 7, "14:00 UTC")]:
             cur.execute(
                 "INSERT INTO fixtures (match_date, kickoff, home_team, away_team) "
                 "VALUES (CURRENT_DATE + %s, %s, %s, %s) RETURNING id",
@@ -123,9 +123,9 @@ def test_stats_no_h2h_returns_zeros(db, data):
     assert h2h == {"n": 0, "home_team_wins": 0, "draws": 0, "away_team_wins": 0}
 
 
-def test_fixtures_returns_window_today_to_plus_3(db, data):
+def test_fixtures_returns_window_today_to_plus_6(db, data):
     ids = [r["id"] for r in _fixtures(db)]
-    assert ids == [data["today"], data["plus3"]]  # posortowane po dacie
+    assert ids == [data["today"], data["plus6"]]  # posortowane po dacie
 
 
 def test_fixtures_skips_fixture_with_preview(db, data):
@@ -135,7 +135,7 @@ def test_fixtures_skips_fixture_with_preview(db, data):
 
 def test_fixtures_excludes_outside_window(db, data):
     ids = [r["id"] for r in _fixtures(db)]
-    assert data["yesterday"] not in ids and data["plus4"] not in ids
+    assert data["yesterday"] not in ids and data["plus7"] not in ids
 
 
 def test_fixtures_row_format(db, data):
@@ -146,6 +146,40 @@ def test_fixtures_row_format(db, data):
         assert row["match_date"] == cur.fetchone()[0]  # match_date jako tekst
     db.rollback()
     assert row["kickoff"] == "20:00 UTC"
+
+
+def _schedule_check(db):
+    with db.cursor() as cur:
+        cur.execute((NODES / "schedule_check.sql").read_text(encoding="utf-8"))
+        cols = [c.name for c in cur.description]
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+    db.rollback()
+    assert len(rows) == 1  # zawsze jeden wiersz, inaczej workflow by się zatrzymał
+    return rows[0]
+
+
+def test_schedule_check_reports_skipped_fixture(db, data):
+    r = _schedule_check(db)
+    assert r["total"] == 3 and len(_fixtures(db)) == 2  # to samo okno w obu zapytaniach
+    assert len(r["skipped"]) == 1
+    assert r["skipped"][0].startswith("Home_tomorrow_with_preview - Away_tomorrow_with_preview (")
+
+
+def test_schedule_check_teams_without_match(db, data):
+    with db.cursor() as cur:
+        cur.execute("INSERT INTO fixtures (match_date, home_team, away_team) VALUES (CURRENT_DATE, 'Alpha', 'O1')")
+    db.commit()
+    r = _schedule_check(db)
+    # tylko drużyny z ostatniego sezonu (Beta grała wyłącznie w 2020)
+    assert r["teams_without_match"] == ["O2", "O3", "O4", "O5", "Omega"]
+
+
+def test_schedule_check_empty_schedule(db, data):
+    with db.cursor() as cur:
+        cur.execute("TRUNCATE previews, fixtures CASCADE")
+    db.commit()
+    r = _schedule_check(db)
+    assert r["total"] == 0 and r["skipped"] == []
 
 
 def test_schema_idempotent(db):

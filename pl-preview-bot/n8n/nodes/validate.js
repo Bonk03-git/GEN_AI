@@ -2,6 +2,16 @@
 const ctx = $('Zbuduj prompt').first().json;
 const resp = $input.first().json;
 const errors = [];
+
+// Baza ma skrócone nazwy ("Man United"), a AI pisze też pełne i odmienione ("z Manchesterem United", "Aston Villi").
+// Kluby z Manchesteru: wymagany drugi człon (United / City). Pozostałe: wystarczy nazwa bez dopisku (np. "Leeds").
+const mentions = (text, team) => {
+  const man = team.match(/^Man(?:chester)? (United|City)$/);
+  const pattern = man
+    ? `Man(?:chester\\p{L}*)?\\s+${man[1] === 'United' ? '(?:United|Utd)' : 'City'}`
+    : team.replace(/ (?:City|Town|United|Utd|Hove|Villa)$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<!\\p{L})${pattern}`, 'u').test(text);
+};
 let out = null;
 
 try {
@@ -17,8 +27,8 @@ if (out) {
   if (typeof out.preview !== 'string') errors.push('brak pola preview');
   else {
     if (out.preview.length < 200 || out.preview.length > 1200) errors.push(`długość zapowiedzi poza zakresem (${out.preview.length} zn.)`);
-    if (!out.preview.includes(f.home_team)) errors.push(`w tekście brak nazwy ${f.home_team}`);
-    if (!out.preview.includes(f.away_team)) errors.push(`w tekście brak nazwy ${f.away_team}`);
+    if (!mentions(out.preview, f.home_team)) errors.push(`w tekście brak nazwy ${f.home_team}`);
+    if (!mentions(out.preview, f.away_team)) errors.push(`w tekście brak nazwy ${f.away_team}`);
     // Zakazane tematy: całe wyrazy (rdzeń + odmiana). Granice wyrazu przez \p{L} (flaga u),
     // bo \b nie działa z polskimi literami. Nie łapie np. "składa się", "rozkład", "przetrenowany".
     const FORBIDDEN = [

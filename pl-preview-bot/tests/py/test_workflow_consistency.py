@@ -68,6 +68,15 @@ def test_node_code_identical_to_source_files(make_workflow, workflow):
     assert not mismatched, f"kod węzłów różni się od plików źródłowych: {mismatched}"
 
 
+def test_telegram_nodes_use_escaped_html(workflow):
+    # domyślny Markdown odrzuca tekst z niesparowanym "_" (np. "predicted_result") i alert by nie doszedł
+    nodes = [n for n in workflow["nodes"] if n["type"] == "n8n-nodes-base.telegram"]
+    assert len(nodes) == 4
+    for n in nodes:
+        assert n["parameters"]["additionalFields"]["parse_mode"] == "HTML", n["name"]
+        assert "'&lt;'" in n["parameters"]["text"] and "'&amp;'" in n["parameters"]["text"], n["name"]
+
+
 def test_node_references_exist(workflow):
     names = {n["name"] for n in workflow["nodes"]}
     refs = set()

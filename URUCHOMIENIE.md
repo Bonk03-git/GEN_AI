@@ -101,16 +101,16 @@ Panel: http://localhost:5678. Przy pierwszym uruchomieniu zakłada się lokalne 
 ### Credentials
 | Węzły | Typ credentials | Wartości |
 |---|---|---|
-| Pobierz najbliższe mecze, Pobierz statystyki z bazy, Zapisz zapowiedź w bazie | Postgres | Host `localhost`, Database `pl_preview`, User `postgres`, hasło z `.env`, Port `5432`, SSL: disable |
+| Sprawdź terminarz, Pobierz najbliższe mecze, Pobierz statystyki z bazy, Zapisz zapowiedź w bazie | Postgres | Host `localhost`, Database `pl_preview`, User `postgres`, hasło z `.env`, Port `5432`, SSL: disable |
 | Wywołaj AI (Groq) | Header Auth | Name `Authorization`, Value = `Bearer <klucz Groq>` (słowo Bearer, spacja, klucz) |
-| Wyślij zapowiedź na Telegram, Alert na Telegram, Alert globalny | Telegram API | token bota |
+| Wyślij zapowiedź na Telegram, Alert na Telegram, Raport na Telegram, Alert globalny | Telegram API | token bota |
 
 Credentials zakłada się raz, a w kolejnych węzłach wybiera z listy.
 
 ### `chatId` w węzłach Telegram
 1. Napisz dowolną wiadomość do swojego bota.
 2. Otwórz `https://api.telegram.org/bot<TOKEN>/getUpdates`.
-3. Wartość z `"chat":{"id": ...}` wpisz jako `chatId` w trzech węzłach Telegram.
+3. Wartość z `"chat":{"id": ...}` wpisz jako `chatId` w czterech węzłach Telegram.
 
 ### Error workflow
 *Settings → Error workflow* → wskaż ten sam workflow (uruchamia ścieżkę „Błąd workflow”).
@@ -118,9 +118,12 @@ Credentials zakłada się raz, a w kolejnych węzłach wybiera z listy.
 ## 5. Uruchomienie
 Kliknij *Execute workflow* przy węźle „Start ręczny (demo)”.
 
-Węzeł „Pobierz najbliższe mecze” bierze tylko mecze z **najbliższych 3 dni**. Jeśli najbliższa kolejka jest dalej,
-workflow kończy się bez zapowiedzi. Do testów zmień w tym węźle `CURRENT_DATE + 3` na np. `CURRENT_DATE + 7`,
-a na pierwszy przebieg możesz dopisać `LIMIT 1` przed średnikiem. Po testach przywróć `+ 3`.
+Węzeł „Pobierz najbliższe mecze” bierze tylko mecze z **7 dni** (dzień uruchomienia + 6). Jeśli najbliższa kolejka jest dalej,
+zapowiedzi nie będzie, a na Telegram przyjdzie alert. Na pierwszy przebieg możesz dopisać `LIMIT 1` przed średnikiem
+(po teście usuń).
+
+Na początku przebiegu przychodzi raport, jeśli jakiś mecz nie dostanie nowej zapowiedzi: ma ją już w bazie
+albo drużyna nie ma meczu w terminarzu (nie gra w tym tygodniu lub trzeba odświeżyć dane, punkt 3).
 
 Automatyczne uruchamianie w piątki o 9:00: przełącznik *Active* w prawym górnym rogu.
 Działa tylko wtedy, gdy n8n jest uruchomione, a komputer włączony.
@@ -159,7 +162,7 @@ Po zmianie plików w `n8n/nodes/` trzeba zregenerować eksport: `python build/ma
 ## Najczęstsze problemy
 | Objaw | Przyczyna / rozwiązanie |
 |---|---|
-| Workflow kończy się bez zapowiedzi | brak meczów w oknie 3 dni (patrz punkt 5) albo wszystkie mają już wpis w `previews` |
+| Workflow kończy się bez zapowiedzi | brak meczów w oknie 7 dni (patrz punkt 5) albo wszystkie mają już wpis w `previews` |
 | `connection refused` w węźle Postgres | serwis nie działa: `Start-Service postgresql-x64-17` (PowerShell jako administrator) |
 | `password authentication failed` | złe hasło w credentials Postgres, porównaj z `.env` |
 | HTTP 401 w „Wywołaj AI (Groq)” | zły klucz, brak `Bearer ` przed kluczem albo Name inny niż `Authorization` |

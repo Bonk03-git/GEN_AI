@@ -1,6 +1,6 @@
 # Instrukcja dla zespołu
 
-Bot co piątek o 9:00 bierze mecze Premier League z najbliższych 3 dni, prosi AI o zapowiedź każdego z nich,
+Bot co piątek o 9:00 bierze mecze Premier League z całego tygodnia (7 dni), prosi AI o zapowiedź każdego z nich,
 sprawdza odpowiedź z danymi w bazie i wysyła ją na Telegram.
 
 ```
@@ -20,6 +20,8 @@ Każdy uruchamia bota **u siebie**, na własnej bazie i własnych kluczach. Prze
 | Nowy węzeł **„Odczekaj (limit Groq)”** | bot czeka 20 s przed każdym zapytaniem, żeby zmieścić się w darmowym limicie |
 | Zapowiedzi pamiętają datę i drużyny | starą bazę trzeba zaktualizować (patrz `URUCHOMIENIE.md`, punkt 2) |
 | Dokładniejszy filtr zakazanych tematów | AI nie może pisać o kontuzjach, składach, trenerach i transferach, bo nie ma ich w bazie |
+| Zapowiedzi na **cały tydzień** zamiast 3 dni | w piątek dostajesz mecze od piątku do czwartku |
+| Nowe węzły **„Sprawdź terminarz”, „Raport terminarza”, „Raport na Telegram”** | bot pisze, których meczów nie opisze i dlaczego; trzeba zaimportować workflow od nowa |
 | Testy automatyczne | jedna komenda sprawdza, czy zmiana niczego nie zepsuła |
 
 ## Pierwsze uruchomienie
@@ -42,9 +44,9 @@ Po imporcie klucze są puste. W każdym węźle z tabeli wybierz z listy swój c
 
 | Węzły | Typ | Co wpisać |
 |---|---|---|
-| Pobierz najbliższe mecze<br>Pobierz statystyki z bazy<br>Zapisz zapowiedź w bazie | Postgres | Host `localhost`, Database **`pl_preview`**, User `postgres`, Port `5432`, hasło z `.env` |
+| Sprawdź terminarz<br>Pobierz najbliższe mecze<br>Pobierz statystyki z bazy<br>Zapisz zapowiedź w bazie | Postgres | Host `localhost`, Database **`pl_preview`**, User `postgres`, Port `5432`, hasło z `.env` |
 | Wywołaj AI (Groq) | Header Auth | Name `Authorization`, Value `Bearer <klucz Groq>` |
-| Wyślij zapowiedź na Telegram<br>Alert na Telegram<br>Alert globalny | Telegram | token bota, a w samym węźle `chatId` |
+| Wyślij zapowiedź na Telegram<br>Alert na Telegram<br>Raport na Telegram<br>Alert globalny | Telegram | token bota, a w samym węźle `chatId` |
 
 ## Codzienne używanie
 
@@ -52,9 +54,9 @@ Po imporcie klucze są puste. W każdym węźle z tabeli wybierz z listy swój c
 2. Uruchom `n8n start` i zostaw okno otwarte.
 3. Kliknij *Execute workflow* przy „Start ręczny (demo)” albo włącz *Active*, żeby bot działał sam w piątki o 9:00.
 
-- **Nie masz Telegrama?** Wyłącz 3 węzły Telegram (kliknij węzeł i naciśnij `D`). Wynik zobaczysz w węźle „Waliduj odpowiedź AI”.
+- **Nie masz Telegrama?** Wyłącz 4 węzły Telegram (kliknij węzeł i naciśnij `D`). Wynik zobaczysz w węźle „Waliduj odpowiedź AI”.
 - **Test na jednym meczu:** w „Pobierz najbliższe mecze” dopisz `LIMIT 1` przed średnikiem, a po teście usuń.
-- **Mecz opisany raz jest potem pomijany.** Żeby powtórzyć zapowiedź, usuń jej wiersz z tabeli `previews`.
+- **Mecz opisany raz jest potem pomijany**, a bot informuje o tym na Telegramie. Żeby powtórzyć zapowiedź, usuń jej wiersz z tabeli `previews`.
 
 ## Jak wprowadzać zmiany
 
@@ -65,6 +67,7 @@ Po imporcie klucze są puste. W każdym węźle z tabeli wybierz z listy swój c
 | treść polecenia dla AI | `n8n/nodes/build_prompt.js` |
 | zasady kontroli odpowiedzi | `n8n/nodes/validate.js` |
 | tekst alertu | `n8n/nodes/alert.js` |
+| tekst raportu o pominiętych meczach | `n8n/nodes/schedule_report.js` |
 | zapytania do bazy | `n8n/nodes/*.sql` |
 | model AI, węzły i połączenia | `build/make_workflow.py` |
 
@@ -106,6 +109,6 @@ Jeśli klucz wycieknie, od razu go unieważnij i utwórz nowy. Samo usunięcie z
 | `relacja "fixtures" nie istnieje` | w credential Postgres zmień Database z `postgres` na `pl_preview` |
 | błąd 401 w „Wywołaj AI (Groq)” | Value musi mieć postać `Bearer`, spacja, klucz |
 | błąd 429 w „Wywołaj AI (Groq)” | przekroczony limit Groq, odczekaj chwilę i spróbuj ponownie |
-| workflow kończy się od razu, bez zapowiedzi | brak meczów w ciągu 3 dni, nieaktualny terminarz albo mecze są już opisane |
+| workflow kończy się od razu, bez zapowiedzi | brak meczów w ciągu 7 dni, nieaktualny terminarz albo mecze są już opisane; powód jest w raporcie na Telegramie |
 
 Więcej: „Najczęstsze problemy” w [URUCHOMIENIE.md](URUCHOMIENIE.md).
